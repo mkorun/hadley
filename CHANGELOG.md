@@ -10,6 +10,8 @@ All notable changes to `@mkorun/hadley` are documented in this file. The format 
 
 - The npm package requires Node.js 24.18.0 or later.
 - The release programs carry Bun 1.4.5.
+- The package requires sharp 0.35.6 (libvips 8.18.8), which fixes a possible corruption of a
+  retained ICC profile; the release programs carry it.
 
 ## [0.7.0] — 2026-11-26
 
