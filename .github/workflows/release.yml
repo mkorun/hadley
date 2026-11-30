@@ -4,8 +4,9 @@
 # (scripts/build-forms.ts: archives and SHA256SUMS) and the npm package (scripts/pack.ts: dist/). Two jobs publish them,
 # each in the environment release, which waits for the human's approval: the GitHub release of the tag, with the
 # programs, install.sh, the archives, one SHA256SUMS over them and a build provenance attestation of them; and the
-# package staged on npm by trusted publishing (OIDC, no token; npm adds its own provenance, and needs npm 11.15 and
-# Node.js 22.14.0 or later, which Node.js 24.18.0 brings), where it is published when a maintainer approves it with 2FA.
+# package staged on npm by trusted publishing (OIDC, no token), which needs npm 11.15 and Node.js 22.14.0 or later.
+# The pinned Node.js brings both. npm adds its own provenance and publishes the package when a maintainer approves
+# it with 2FA.
 # A version with a `-` is a prerelease on GitHub and goes to npm under the dist-tag next, which staging fixes. Every
 # action is pinned to a commit.
 name: release
@@ -50,17 +51,11 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
-    defaults:
-      run:
-        working-directory: hadley
     steps:
-      # below the workspace, so that the mise.toml of the tools leaves the checkout as the commit has it, which
-      # build-forms.ts requires
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          path: hadley
           persist-credentials: false
-      - uses: ./hadley/.github/actions/tools
+      - uses: ./.github/actions/tools
         timeout-minutes: 10
       - run: bun install --frozen-lockfile
         timeout-minutes: 5
@@ -78,7 +73,7 @@ jobs:
         timeout-minutes: 5
         with:
           name: package
-          path: hadley/dist
+          path: dist
           if-no-files-found: error
 
   github:

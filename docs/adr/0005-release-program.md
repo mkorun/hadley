@@ -2,9 +2,9 @@
 
 Status: accepted by the human, 2026-10-31.
 
-Context: hadley is a package for Node.js 24 or later. Someone who wants to write a website should not have to install a
-JavaScript runtime first. hadley cannot be one file by itself: sharp with libvips, Pagefind, esbuild, rolldown and
-lightningcss are native programs and libraries, which must exist as files to start.
+Context: hadley is a package for Node.js 24.18.0 or later. Someone who wants to write a website should not have to
+install a JavaScript runtime first. hadley cannot be one file by itself: sharp with libvips, Pagefind, esbuild,
+rolldown and lightningcss are native programs and libraries, which must exist as files to start.
 
 Decision: a release carries one program per system: Linux and macOS on x64 and arm64, Windows on x64. It is a small Go
 program, `services/launcher/`, with a gzipped tar inside it: Bun, Pagefind, the package and its dependencies at the

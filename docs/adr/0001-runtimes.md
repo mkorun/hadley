@@ -1,16 +1,16 @@
 # ADR 0001: Bun and Node.js, from the same TypeScript sources
 
 Status: accepted by the human, 2026-10-23. Migration: in progress. A checkout runs from its sources on Bun and on
-Node.js ≥ 24; the six sites build byte for byte the same on both (2026-10-27). `scripts/pack.ts` builds the package to
-publish in `dist/`; installed from its tarball with npm, it builds the sites the same. The tests run on both runtimes
-(ADR 0002).
+Node.js 24.18.0 or later. The six sites build byte for byte the same on both (2026-10-27). `scripts/pack.ts` builds
+the package to publish in `dist/`. Installed from its tarball with npm, it builds the sites the same. The tests run on
+both runtimes (ADR 0002).
 
 Context: hadley was developed on Node.js, moved to Bun in spring 2026 and ran on Bun only. Most people who use static
 site generators run Node.js. Node.js 24 runs TypeScript directly by stripping types, so this is no longer a Bun-only
 ability. The core uses no `Bun.*` API; Bun-only code is limited to the comments service (being replaced by Go), one
 `Bun.spawnSync` in the comments CLI and the tests (`bun:test`, see ADR 0002).
 
-Decision: hadley runs on Bun and on Node.js ≥ 24 from the same sources.
+Decision: hadley runs on Bun and on Node.js 24.18.0 or later from the same sources.
 
 - Sources use only TypeScript syntax that can be erased (`erasableSyntaxOnly`), mark type-only imports
   (`verbatimModuleSyntax`) and import relative modules with their `.ts` extension.

@@ -1,7 +1,7 @@
 # The gate (check.sh, docs/typescript.md "Gate") on every push to main, every pull request and every release
-# (release.yml calls it), on Linux, macOS and Windows (docs/platforms.md), with the tools at the versions the project
-# uses (.github/actions/tools); then the smoke test (scripts/smoke.ts), which builds a small site with a fresh clone and
-# with the package as npm installs it, each on Bun and on Node.js. Each system also gets exiftool, which the tests use,
+# (release.yml calls it), at the minimum supported Node.js on Linux, macOS and Windows, and at the newest Node.js on
+# Linux (docs/platforms.md). Then the smoke test (scripts/smoke.ts) builds a small site with a fresh clone and with the
+# package as npm installs it, each on Bun and on the job's Node.js. Each system also gets exiftool, which the tests use,
 # and the Noto fonts of the og images. check.sh is a Bash script; on Windows it runs in Git Bash. A system that fails
 # does not stop the others, and fails the run. The programs of a release (scripts/build-binary.ts) are built once on
 # Linux and each runs the smoke test on its own system; release.yml publishes these same files. A new push cancels the
@@ -27,6 +27,9 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, macos-15, windows-2025]
+        node: [minimum]
+        include:
+          - { os: ubuntu-24.04, node: '26.13.1' }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     defaults:
@@ -36,8 +39,27 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Override Node.js for the newest release
+        if: matrix.node != 'minimum'
+        run: echo "MISE_NODE_VERSION=$NODE_VERSION" >> "$GITHUB_ENV"
+        env:
+          NODE_VERSION: ${{ matrix.node }}
       - uses: ./.github/actions/tools
         timeout-minutes: 10
+      - name: Check that the gate runs on the job's Node.js
+        env:
+          NODE_VERSION: ${{ matrix.node }}
+        run: |
+          expected=$NODE_VERSION
+          if [[ "$expected" == minimum ]]; then
+            engine=$(node -p 'require("./packages/hadley/package.json").engines.node')
+            expected=${engine#>=}
+          fi
+          actual=$(node --version)
+          if [[ "$actual" != "v$expected" ]]; then
+            printf 'Expected Node.js v%s, got %s\n' "$expected" "$actual" >&2
+            exit 1
+          fi
       - if: runner.os == 'Linux'
         # the runners fetch from Azure's mirror of Ubuntu first (/etc/apt/apt-mirrors.txt); where it does not answer
         # (hours on 2026-11-11, each package waiting some 40 s for its name), apt takes Ubuntu's own archive instead
@@ -73,27 +95,17 @@ jobs:
         timeout-minutes: 5
       - run: ./check.sh
         timeout-minutes: 20
-        env:
-          # mise fetches gitleaks and shellcheck through GitHub's API, whose limit without a token is shared by all
-          # who use a runner's address; this token can only read, and ends with the job
-          MISE_GITHUB_TOKEN: ${{ github.token }}
       - run: bun scripts/smoke.ts
         timeout-minutes: 15
 
   binaries:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    defaults:
-      run:
-        working-directory: hadley
     steps:
-      # below the workspace, so that the mise.toml of the tools leaves the checkout as the commit has it, which
-      # build-binary.ts requires
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          path: hadley
           persist-credentials: false
-      - uses: ./hadley/.github/actions/tools
+      - uses: ./.github/actions/tools
         timeout-minutes: 10
       - run: bun install --frozen-lockfile
         timeout-minutes: 5

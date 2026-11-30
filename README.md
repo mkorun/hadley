@@ -54,8 +54,8 @@ the HTML. [Vite](https://vite.dev), [sharp](https://sharp.pixelplumbing.com), [S
 ## Quick start
 
 hadley is one program, and it needs nothing else installed. On Windows, download it from the
-[releases](https://github.com/mkorun/hadley/releases). With Node.js 24 or later, `npm install --global @mkorun/hadley`
-installs the package instead.
+[releases](https://github.com/mkorun/hadley/releases). With Node.js 24.18.0 or later,
+`npm install --global @mkorun/hadley` installs the package instead.
 
 ```sh
 curl -fsSL https://hadley.sh/install.sh | sh

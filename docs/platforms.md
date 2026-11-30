@@ -2,8 +2,11 @@
 
 hadley is made to build a site the same on Linux, macOS and Windows. The CI (`.github/workflows/check.yml`) runs the
 gate (`check.sh`) and the smoke test on Ubuntu 24.04, macOS 15 and Windows Server 2025, in Git Bash there, for every
-push to `main`, every pull request and every release; each of the three must pass. The release files of the comments
-service are built on Linux only (`scripts/build-forms.ts`).
+push to `main`, every pull request and every release. The package's `engines.node` sets the minimum Node.js version.
+[`mise.toml`](../mise.toml) pins that exact version, and CI checks the installed version against `engines.node` before
+the gate. An extra Ubuntu job takes the newest Node.js version from the workflow matrix and overrides only Node.js.
+It checks the installed version against the matrix. The release files of the comments service are built on Linux only
+(`scripts/build-forms.ts`).
 
 The comments service, `hadley-forms`, runs on Linux, macOS and Windows; on Windows for `hadley dev`, while a server
 runs it on Linux or macOS. Windows takes its lock with `LockFileEx` (`services/forms/lock_windows.go`) and keeps no

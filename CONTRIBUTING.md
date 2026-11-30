@@ -11,26 +11,25 @@ starts in the documentation of the part it changes (`docs/`); the documentation 
 
 ## Set up
 
+Clone the repository and run these commands from its root with [mise](https://mise.jdx.dev) installed.
+
 ```sh
-git clone https://github.com/mkorun/hadley.git
-cd hadley
-bun install
+mise install
+mise exec -- bun install --frozen-lockfile
+mise exec -- ./check.sh
 ```
 
-[Bun](https://bun.sh) 1.4 builds and tests; [mise](https://mise.jdx.dev) gives the gate Go for the comments service,
-at the version `services/forms/go.mod` names, and [gitleaks](https://github.com/gitleaks/gitleaks), at the one
-`check.sh` names. The gate also needs Node.js 24, `exiftool`, the Noto fonts for og images, and the network for
-`govulncheck`; `.github/actions/tools/action.yml` names the versions. `packages/hadley` is the package,
-`services/forms` the comments service in Go, `scripts` the tools of the repository.
+With mise activated in your shell (`mise activate`), you can omit the `mise exec --` prefix.
+
+[`mise.toml`](mise.toml) pins the tools for local development and CI. Its Go pin follows `services/forms/go.mod`.
+hadley requires Node.js 24.18.0 or later. The gate also needs `exiftool`, the Noto fonts for og images and the network
+for `govulncheck`. `packages/hadley` is the package, `services/forms` the comments service in Go, and `scripts` the
+tools of the repository.
 
 ## The gate
 
-```sh
-./check.sh
-```
-
-passes before every commit: formatting, types, lint, line width, the HTML and regex rules, the tests under Bun and
-Node.js, the comments service, and no secret in the history or in what is staged
+`./check.sh` passes before every commit and checks formatting, types, lint, line width, the HTML and regex rules,
+the tests under Bun and Node.js, the comments service, and that the history and staged changes hold no secret
 ([docs/typescript.md](docs/typescript.md), "Gate"). Run it on its own and read its exit status.
 
 A change that can change what a site's build writes is checked against the current `main` with

@@ -4,6 +4,13 @@ All notable changes to `@mkorun/hadley` are documented in this file. The format 
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and hadley's versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- The npm package requires Node.js 24.18.0 or later.
+- The release programs carry Bun 1.4.5.
+
 ## [0.7.0] — 2026-11-26
 
 galley 0.6.0 reads every `{` in a template as a tag. Each build checks the comments templates, the comment

@@ -36,7 +36,7 @@ export class Inbox<T> {
   }
 }
 
-/** Bun 1.4.0 (scripts/build-binary.ts) needs close to start before connections are forced closed. */
+/** Stop accepting new connections before closing the ones still open. */
 export async function closeServer(server: Pick<http.Server, 'close' | 'closeAllConnections'>): Promise<void> {
   await new Promise<void>((resolve, reject) => {
     server.close((error) => (error ? reject(error) : resolve()))

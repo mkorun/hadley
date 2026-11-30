@@ -30,8 +30,7 @@ find . \( -name node_modules -o -name .git \) -prune -o -type f -print0 |
     }
   ' "${node_test_globs[@]}" 'e2e/*.spec.ts' 'services/forms/tests/*.test.ts' 'services/{forms,launcher}/*_test.go'
 
-# The tools come through mise, pinned here. A worker's VM has no mise: it takes Go and shellcheck from its PATH, and
-# leaves out what needs what it lacks (gitleaks, the network of govulncheck); the host's gate and hook check its work.
+# mise reads the pins from mise.toml. Without mise the gate uses tools on PATH and skips gitleaks and govulncheck.
 if command -v mise >/dev/null; then has_mise=1; else has_mise=; fi
 with_go() {
   if [[ -n "$has_mise" ]]; then mise exec go -- "$@"; else command "$@"; fi
@@ -41,7 +40,7 @@ with_go() {
 
 # No secret in the history or in what is staged; .gitleaks.toml holds its exceptions.
 if [[ -n "$has_mise" ]]; then
-  gitleaks() { mise exec gitleaks@8.30.1 -- gitleaks "$@" --redact --no-banner --log-level warn; }
+  gitleaks() { mise exec -- gitleaks "$@" --redact --no-banner --log-level warn; }
   gitleaks git .
   gitleaks git . --pre-commit --staged
 else
@@ -137,7 +136,7 @@ FORMS_SERVICE="$go_bin/$forms_program" TMPDIR="$test_tmp" bun test services/form
 )
 # install.sh does not run on Windows.
 if [[ "$OSTYPE" != msys && "$OSTYPE" != cygwin ]]; then
-  if [[ -n "$has_mise" ]]; then mise exec shellcheck@0.11.0 -- shellcheck install/install.sh; else shellcheck install/install.sh; fi
+  if [[ -n "$has_mise" ]]; then mise exec -- shellcheck install/install.sh; else shellcheck install/install.sh; fi
 fi
 
 leftover=$(find "$test_tmp" -mindepth 1 -print -quit)

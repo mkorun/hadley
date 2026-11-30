@@ -24,7 +24,7 @@ directory can be deleted at any time; to remove hadley, delete it and the progra
 
 ### With Node.js
 
-Where there is no program (Linux with musl), or with Node.js 24 or later at hand, hadley installs as a package:
+Where there is no program (Linux with musl), or with Node.js 24.18.0 or later at hand, hadley installs as a package.
 
 ```sh
 npm install --global @mkorun/hadley
@@ -32,7 +32,7 @@ npm install --global @mkorun/hadley
 
 `bun add --global @mkorun/hadley` installs it too; the command still starts with Node.js. The package carries Pagefind's
 dictionaries for Chinese and Japanese, which the program leaves out, and search in those languages is better with it. A
-checkout of the repository runs on [Bun](https://bun.sh) 1.4 as well ([CONTRIBUTING.md](../CONTRIBUTING.md)).
+checkout of the repository also runs on Bun ([CONTRIBUTING.md](../CONTRIBUTING.md)).
 
 ## A new site
 

@@ -41,8 +41,8 @@ const TOOL_TIMEOUT_MS = 60 * 1000
 const repo = join(import.meta.dirname, '..')
 const launcher = join(repo, 'services', 'launcher')
 
-/** The Bun of the programs, the one `.github/actions/tools` names, as a test checks. */
-export const BUN_VERSION = '1.4.0'
+/** The Bun of the programs, the one `mise.toml` names, as a test checks. */
+export const BUN_VERSION = '1.4.5'
 /** The Pagefind of the programs, the one bun.lock names, as a test checks: the package talks to this binary. */
 export const PAGEFIND_VERSION = '1.6.0'
 
@@ -56,7 +56,7 @@ interface Target {
   arch: 'amd64' | 'arm64'
   /** The system and processor as npm's optional dependencies name them. */
   npm: { os: string; cpu: string }
-  /** The zip of the Bun release. On x64 the baseline builds, which run on every processor. */
+  /** The zip of the Bun release, pinned with its SHASUMS256.txt. On x64 the baseline build runs on every processor. */
   bun: Asset
   /** The tar.gz of the Pagefind release, its static build on Linux. */
   pagefind: Asset
@@ -70,7 +70,7 @@ export const TARGETS: Target[] = [
     npm: { os: 'linux', cpu: 'x64' },
     bun: {
       name: 'bun-linux-x64-baseline',
-      sha256: '184fb4595f0d401a217cf7c78c1bc430ba83314dab7a8b94805babbf7fa7097f',
+      sha256: 'dcb23a18a1c2fff12d57bcef696dbbb42eb67fde29f43816ecb595459a24c463',
     },
     pagefind: {
       name: 'x86_64-unknown-linux-musl',
@@ -81,7 +81,7 @@ export const TARGETS: Target[] = [
     os: 'linux',
     arch: 'arm64',
     npm: { os: 'linux', cpu: 'arm64' },
-    bun: { name: 'bun-linux-aarch64', sha256: '4b1a332ee861983eb93bcfe6f770fff94e3e31b2c388bdaea3c8ed35e58eed0e' },
+    bun: { name: 'bun-linux-aarch64', sha256: '18656a3bf0ea5641f5796ae4213b75255579a70a0fded2f337933785568cdf84' },
     pagefind: {
       name: 'aarch64-unknown-linux-musl',
       sha256: 'ad286f25e3109a2c6c740bb46998f75e1eae93df41f64c4699f0c2bc8db101ce',
@@ -93,7 +93,7 @@ export const TARGETS: Target[] = [
     npm: { os: 'darwin', cpu: 'x64' },
     bun: {
       name: 'bun-darwin-x64-baseline',
-      sha256: 'da9b9f1b4ba766c6f299711f38dfaa98623e1ed9c40896aa53db803c52ec1fa0',
+      sha256: 'fb0121739a7e80e7511b6bfe4d2116422b48ba18a013acadef0c425348e95891',
     },
     pagefind: {
       name: 'x86_64-apple-darwin',
@@ -104,7 +104,7 @@ export const TARGETS: Target[] = [
     os: 'darwin',
     arch: 'arm64',
     npm: { os: 'darwin', cpu: 'arm64' },
-    bun: { name: 'bun-darwin-aarch64', sha256: 'c669e97f6164e1c96e0701748db98dfa77492908cbd8394c7557134a735de381' },
+    bun: { name: 'bun-darwin-aarch64', sha256: 'b5d6bc2e13caf14e57c89661e89efd073ff16165b41bfe43882616410609cd10' },
     pagefind: {
       name: 'aarch64-apple-darwin',
       sha256: '43f17bec7ad55947f06c8f9689a1ac2c5d1ea7c96294bceaa3cc4e7152c1cf55',
@@ -116,7 +116,7 @@ export const TARGETS: Target[] = [
     npm: { os: 'win32', cpu: 'x64' },
     bun: {
       name: 'bun-windows-x64-baseline',
-      sha256: 'b929c54a9badb104a16dedd23aab6152c86793ae653d4e6b13983ffd0c882a66',
+      sha256: '3c081c73865e7a3453a9d514cc2ba3d699880621bcf67bb17241ff5194cb1d4b',
     },
     pagefind: {
       name: 'x86_64-pc-windows-msvc',

@@ -11,8 +11,8 @@ hadley decided on top of it, and names where hadley deviates.
 
 ## Runtime and modules
 
-- Sources are to run unchanged on Bun and on Node.js ≥ 24 (ADR 0001, migration in progress): erasable syntax only,
-  type-only imports marked as such, relative imports with their `.ts` extension.
+- Sources are to run unchanged on Bun and on Node.js 24.18.0 or later (ADR 0001, migration in progress). Use only
+  erasable syntax, mark type-only imports as such, and write relative imports with their `.ts` extension.
 - Named exports only (as the guide says); a default export stays only where a third-party package requires one.
 - Runtime-specific APIs (`Bun.*`, `bun:*`) stay behind one module per concern; everything else uses `node:` modules.
 - A module that runs as a program keeps its side effects behind `if (import.meta.main)`; importing it starts nothing.
@@ -75,4 +75,4 @@ compiles every template and partial under `sites/*/theme/templates` and finds no
 link of the documentation leading to a file git tracks, and every anchor naming a heading as GitHub and hadley both name
 it; the tests pass under `bun test` and under `node --test` (ADR 0002), and those that use `TMPDIR` leave it empty (a
 test that writes elsewhere is not caught); `gitleaks` finds no secret in the history or in what is staged, but for the
-examples `.gitleaks.toml` names. The tools are pinned in `package.json` (ADR 0003), gitleaks in `check.sh`.
+examples `.gitleaks.toml` names. The tools are pinned in `package.json` (ADR 0003) and [`mise.toml`](../mise.toml).

@@ -17,6 +17,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { facts } from '../facts.ts'
 import { BUN_VERSION, PAGEFIND_VERSION, TARGETS, installScript, leftOut, programName } from '../build-binary.ts'
+import { goVersion } from '../build-forms.ts'
 
 const repo = join(import.meta.dirname, '..', '..')
 const template = readFileSync(join(repo, 'install', 'install.sh'), 'utf8')
@@ -25,21 +26,43 @@ const unix = { skip: process.platform === 'win32' }
 // The programs of a release (scripts/build-binary.ts) and the script that installs one (install/install.sh).
 
 describe('the programs of a release', () => {
+  const tools = readFileSync(join(repo, 'mise.toml'), 'utf8').split(/\r?\n/)
+
   it('names a program by version and system, on Windows as an .exe', () => {
     assert.equal(programName('0.1.0-rc.2', 'linux', 'arm64'), 'hadley-0.1.0-rc.2-linux-arm64')
     assert.equal(programName('1.0.0', 'windows', 'amd64'), 'hadley-1.0.0-windows-amd64.exe')
   })
 
   it('carries the Bun the project uses, and the Pagefind the package talks to', () => {
-    const tools = readFileSync(join(repo, '.github', 'actions', 'tools', 'action.yml'), 'utf8')
-    assert.ok(tools.includes(`bun = "${BUN_VERSION}"`))
+    assert.ok(tools.includes(`bun = "${BUN_VERSION}"`), 'mise.toml must pin the bundled Bun')
     assert.ok(readFileSync(join(repo, 'bun.lock'), 'utf8').includes(`"pagefind@${PAGEFIND_VERSION}"`))
   })
 
-  it('names the version of the package wherever a text says which one to take', () => {
-    const { version } = JSON.parse(readFileSync(join(repo, 'packages', 'hadley', 'package.json'), 'utf8'))
+  it('pins the Go version both Go modules require', () => {
+    for (const service of ['forms', 'launcher']) {
+      const file = `services/${service}/go.mod`
+      const version = goVersion(readFileSync(join(repo, file), 'utf8')).slice(2)
+      assert.ok(tools.includes(`go = "${version}"`), `mise.toml must pin Go ${version} as ${file} requires`)
+    }
+  })
+
+  it('names the package version and the minimum Node.js version in the documentation', () => {
+    const { version, engines } = JSON.parse(readFileSync(join(repo, 'packages', 'hadley', 'package.json'), 'utf8'))
     assert.ok(readFileSync(join(repo, 'README.md'), 'utf8').includes(`\`${version}\``))
     assert.ok(readFileSync(join(repo, 'docs', 'comments.md'), 'utf8').includes(`version=${version}\n`))
+
+    assert.match(engines?.node, /^>=\d+\.\d+\.\d+$/, 'engines.node must name a minimum as >=<major>.<minor>.<patch>')
+    const requirement = `Node.js ${engines.node.slice(2)} or later`
+    for (const file of [
+      'README.md',
+      'CONTRIBUTING.md',
+      'docs/getting-started.md',
+      'docs/typescript.md',
+      'docs/adr/0001-runtimes.md',
+      'docs/adr/0005-release-program.md',
+    ]) {
+      assert.ok(readFileSync(join(repo, file), 'utf8').includes(requirement), `${file} must state ${requirement}`)
+    }
   })
 
   it('writes the versions hadley.sh states, without the range of a dependency', () => {
