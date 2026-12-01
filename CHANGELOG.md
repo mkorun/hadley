@@ -4,7 +4,10 @@ All notable changes to `@mkorun/hadley` are documented in this file. The format 
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and hadley's versions follow
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.8.0] — 2026-12-01
+
+hadley reads content with Markanto 0.4.1 instead of 0.3.0, which could take quadratic time or overflow the stack on
+hostile content. It requires Node.js 24.18.0 or later, and sharp 0.35.6 keeps colour profiles intact.
 
 ### Security
 
