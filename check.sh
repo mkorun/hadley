@@ -30,7 +30,9 @@ find . \( -name node_modules -o -name .git \) -prune -o -type f -print0 |
     }
   ' "${node_test_globs[@]}" 'e2e/*.spec.ts' 'services/forms/tests/*.test.ts' 'services/{forms,launcher}/*_test.go'
 
-# mise reads the pins from mise.toml. Without mise the gate uses tools on PATH and skips gitleaks and govulncheck.
+# mise reads the pins from mise.toml. Without mise (an isolated runner without network) the gate uses tools on PATH:
+# gitleaks if it is the version mise.toml pins, govulncheck if GOVULNDB names a local copy of the vulnerability
+# database; otherwise it says which it leaves out.
 if command -v mise >/dev/null; then has_mise=1; else has_mise=; fi
 with_go() {
   if [[ -n "$has_mise" ]]; then mise exec go -- "$@"; else command "$@"; fi
@@ -39,12 +41,17 @@ with_go() {
 "$bin/oxfmt" --check
 
 # No secret in the history or in what is staged; .gitleaks.toml holds its exceptions.
+gitleaks_pin=$(sed -En 's/^gitleaks = "([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' mise.toml)
 if [[ -n "$has_mise" ]]; then
   gitleaks() { mise exec -- gitleaks "$@" --redact --no-banner --log-level warn; }
+elif [[ -n "$gitleaks_pin" && "$(command gitleaks version 2>/dev/null)" == "$gitleaks_pin" ]]; then
+  gitleaks() { command gitleaks "$@" --redact --no-banner --log-level warn; }
+fi
+if declare -F gitleaks >/dev/null; then
   gitleaks git .
   gitleaks git . --pre-commit --staged
 else
-  echo 'check.sh: gitleaks is left out without mise'
+  echo "check.sh: gitleaks is left out: no mise, and no gitleaks $gitleaks_pin on the PATH"
 fi
 
 "$bin/tsc" --noEmit -p .
@@ -106,7 +113,13 @@ trap 'rm -rf "$test_tmp" "$go_bin"' EXIT
   go vet ./...
   go tool -modfile=tools.mod staticcheck ./...
   TMPDIR="$test_tmp" go test -race -count=1 ./...
-  if [[ -n "$has_mise" ]]; then go tool -modfile=tools.mod govulncheck ./...; fi
+  if [[ -n "$has_mise" ]]; then
+    go tool -modfile=tools.mod govulncheck ./...
+  elif [[ -n "${GOVULNDB:-}" ]]; then
+    go tool -modfile=tools.mod govulncheck -db "$GOVULNDB" ./...
+  else
+    echo 'check.sh: govulncheck is left out: no mise, and no GOVULNDB'
+  fi
   go build -o "$go_bin/$forms_program" ./cmd/hadley-forms
 )
 FORMS_SERVICE="$go_bin/$forms_program" TMPDIR="$test_tmp" bun test services/forms/tests/
