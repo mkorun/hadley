@@ -5,7 +5,7 @@
     "": {
       "name": "crossguard",
       "devDependencies": {
-        "@markantolang/parser": "0.3.0",
+        "@markantolang/parser": "0.4.1",
         "@playwright/test": "1.64.1",
         "@types/node": "^26.5.1",
         "bun-types": "^1.4.2",
@@ -27,7 +27,7 @@
       },
       "dependencies": {
         "@limaformat/lima": "^0.9.0",
-        "@markantolang/parser": "0.3.0",
+        "@markantolang/parser": "0.4.1",
         "@mkorun/galley": "0.6.0",
         "@mkorun/quad": "^0.2.0",
         "esbuild": "0.28.2",
@@ -152,7 +152,7 @@
 
     "@limaformat/lima": ["@limaformat/lima@0.9.0", "", {}, "sha512-QYHNC2aoF0jFI9LgiqzA3ozTYdb6HCp32EhCtJqgkUfqnZfFDxt6AnQaKlpHxJc7Z3WxfIgcUQ14jQ8RDlOhBg=="],
 
-    "@markantolang/parser": ["@markantolang/parser@0.3.0", "", { "peerDependencies": { "mdast-util-from-markdown": "2.0.2", "mdast-util-gfm": "3.1.0", "micromark-extension-gfm": "3.0.0" }, "optionalPeers": ["mdast-util-from-markdown", "mdast-util-gfm", "micromark-extension-gfm"], "bin": { "markanto": "dist/cli.js" } }, "sha512-Wlhhe9qlxS+bYwzrkhV55WKENtW0iu5l8/+UkX9V3J2FTgswCZK5fzwstCmDmayr08RUgwIxgPtZ6BEsHQMOzA=="],
+    "@markantolang/parser": ["@markantolang/parser@0.4.1", "", { "peerDependencies": { "mdast-util-from-markdown": "2.0.2", "mdast-util-gfm": "3.1.0", "micromark-extension-gfm": "3.0.0" }, "optionalPeers": ["mdast-util-from-markdown", "mdast-util-gfm", "micromark-extension-gfm"], "bin": { "markanto": "dist/cli.js" } }, "sha512-YakBd0pp4wcOsb+h4pq7E19Biz+J430XRoWfj8y3uX81jnniCukhZy/+aid3OI2y6P0DGvRUXcrwFiY/8+pQWw=="],
 
     "@mkorun/galley": ["@mkorun/galley@0.6.0", "", {}, "sha512-DDrCQvdUXojju52XgstwbaCJuECkipXcKte7XOamdS6EnhvJerFBkfyCeuSEccDHbrIVGMBhf51RMDs3r818Og=="],
 
