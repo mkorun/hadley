@@ -12,6 +12,7 @@ import { stop as stopEsbuild } from 'esbuild'
 import { close as closePagefind } from 'pagefind'
 import sharp from 'sharp'
 import { parseDocument } from '../../case/index.ts'
+import { PARSE_OPTIONS } from '../../case/prepare-document.ts'
 import { build } from '../../index.ts'
 import { blockIdMap } from '../../addons/editor/blocks.ts'
 import { handleGet } from '../../addons/editor/edits.ts'
@@ -341,8 +342,14 @@ describe('hostile content, through a whole publish build', () => {
   })
 
   // review 2026-10-24 (p1): a document past a budget of the parser was published as an empty page
-  it('fails a page the Markanto parser gives up on at a resource limit', async () => {
-    await site('budget', page('title: T\n', `${'> '.repeat(1001)}text\n`))
+  it('fails a page with an invalid quote opener or a quote past the structural frame budget', async () => {
+    const depth = PARSE_OPTIONS.resourceBudget.maxFrames + 1
+    // Markanto 0.4 counts only the quote levels the parser actually opens.
+    await site('quote-opener', page('title: T\n', `${'>'.repeat(depth)} text\n`))
+    await assert.rejects(publish('quote-opener'), /evil\.md:5: quote must start at depth 1/)
+
+    const quote = Array.from({ length: depth }, (_, index) => `${'>'.repeat(index + 1)} text\n`).join('')
+    await site('budget', page('title: T\n', quote))
     await assert.rejects(publish('budget'), /evil\.md: the Markanto parser stopped at a resource limit/)
   })
 

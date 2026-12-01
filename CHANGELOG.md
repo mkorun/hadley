@@ -6,6 +6,13 @@ All notable changes to `@mkorun/hadley` are documented in this file. The format 
 
 ## [Unreleased]
 
+### Security
+
+- Markanto 0.4.1 fixes quadratic parse and format time and a stack overflow on deeply nested inline content
+  ([GHSA-wwq7-2jx8-hcjx](https://github.com/advisories/GHSA-wwq7-2jx8-hcjx)). The
+  [Markanto changelog](https://github.com/markantolang/markanto-js/blob/v0.4.1/CHANGELOG.md) lists the changes to how
+  content is read.
+
 ### Changed
 
 - The npm package requires Node.js 24.18.0 or later.

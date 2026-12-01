@@ -14,7 +14,7 @@
 // (plugin.ts) — this is what still has to catch a block silently drifting
 // while ordinary diagnostics stay quiet.
 
-import { parse as parseMarkanto010, semanticDocumentEquals } from '@markantolang/parser'
+import { parse as parseMarkanto, semanticDocumentEquals } from '@markantolang/parser'
 import type { Document, DocumentBlock, ErrorBlock, FootnoteDefinition } from '@markantolang/parser'
 import { PARSE_OPTIONS, prepareDocument } from './prepare-document.ts'
 import type { CaseOptions } from './types.ts'
@@ -50,7 +50,7 @@ interface NamedBlock {
  */
 function parsedBlocks(rawDoc: string, options: CaseOptions): NamedBlock[] | undefined {
   const { md, baseOffset } = prepareDocument(rawDoc, options)
-  const parsed = parseMarkanto010(md, PARSE_OPTIONS)
+  const parsed = parseMarkanto(md, PARSE_OPTIONS)
   const tree = parsed.status === 'ok' ? parsed.document : parsed.status === 'invalid' ? parsed.recovery : undefined
   const annotations = parsed.status === 'ok' || parsed.status === 'invalid' ? parsed.annotations : undefined
   if (!tree || !annotations) return undefined
