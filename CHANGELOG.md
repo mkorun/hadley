@@ -8,8 +8,10 @@ All notable changes to `@mkorun/hadley` are documented in this file. The format 
 
 ### Security
 
-- Markanto 0.4.1 fixes quadratic parse and format time and a stack overflow on deeply nested inline content
-  ([GHSA-wwq7-2jx8-hcjx](https://github.com/advisories/GHSA-wwq7-2jx8-hcjx)). The
+- hadley uses Markanto 0.4.1. Markanto 0.4.0 fixed quadratic parse and format time and a stack overflow on deeply
+  nested inline content
+  ([GHSA-wwq7-2jx8-hcjx](https://github.com/markantolang/markanto-js/security/advisories/GHSA-wwq7-2jx8-hcjx)); 0.4.1
+  formats about a quarter faster. The
   [Markanto changelog](https://github.com/markantolang/markanto-js/blob/v0.4.1/CHANGELOG.md) lists the changes to how
   content is read.
 
