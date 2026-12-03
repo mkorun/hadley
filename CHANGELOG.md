@@ -4,6 +4,20 @@ All notable changes to `@mkorun/hadley` are documented in this file. The format 
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and hadley's versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.9.0] — 2026-12-03
+
+hadley reads content with Markanto 0.5.0 (language 0.3.1), whose writer reads back what it writes. Some content reads
+differently or is refused with a message that names the fix.
+
+### Changed
+
+- hadley uses Markanto 0.5.0. A link's brackets are read in one pass from the left, as CommonMark does: ``[a `]` b](u)``
+  and `[a [b] c](u)` are links, and so is `name[T]()` with an empty destination; write `\]` before `(` to keep such
+  text. A table row is cut at its pipes before anything else, as GFM does: ``| `a|b` |`` has two cells; write `\|`
+  for a pipe in a cell. `<i>a --b *c</i>` is an error, as `<i>a *c</i>` was. The
+  [Markanto changelog](https://github.com/markantolang/markanto-js/blob/v0.5.0/CHANGELOG.md) lists every change to
+  how content is read.
+
 ## [0.8.0] — 2026-12-01
 
 hadley reads content with Markanto 0.4.1 instead of 0.3.0, which could take quadratic time or overflow the stack on
