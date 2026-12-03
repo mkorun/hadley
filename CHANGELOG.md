@@ -4,6 +4,16 @@ All notable changes to `@mkorun/hadley` are documented in this file. The format 
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and hadley's versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.9.1] — 2026-12-03
+
+hadley reads content with Markanto 0.5.1 (language 0.3.2), which parses and formats faster. Content reads and builds
+as with 0.5.0.
+
+### Changed
+
+- hadley uses Markanto 0.5.1: on Bun, it parses content in about half the time. The
+  [Markanto changelog](https://github.com/markantolang/markanto-js/blob/v0.5.1/CHANGELOG.md) lists every change.
+
 ## [0.9.0] — 2026-12-03
 
 hadley reads content with Markanto 0.5.0 (language 0.3.1), whose writer reads back what it writes. Some content reads
