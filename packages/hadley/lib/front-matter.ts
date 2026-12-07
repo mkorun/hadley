@@ -203,9 +203,6 @@ function checkMetadata(
     if (value === undefined || value instanceof Date) continue
     const date = typeof value === 'string' ? isoDate(value) : undefined
     if (date) metadata[field] = date
-    // Lima reads a date with a time only with its T; with a space it is a text (Lima Core §6.5)
-    else if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2} +\d/u.test(value))
-      wrong(field, `a date (a time needs its T: ${value.replace(/ +/u, 'T')})`)
     else wrong(field, 'a date')
   }
   for (const field of FLAG_FIELDS) {

@@ -5,7 +5,7 @@
  */
 import { readFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
-import { parse as limaparse } from '@limaformat/lima'
+import { parseCore } from '@limaformat/lima'
 import { existsExactly } from './platform.ts'
 
 /** The directory `--root <dir>` names, if it is given, and the arguments without it. */
@@ -61,7 +61,11 @@ const originHost = (config: { site?: { origin?: unknown } } | null): string | un
 /** The host of the site's origin, for the header of a build; none where config.lima has none or does not read. */
 export async function siteHost(root: string): Promise<string | undefined> {
   try {
-    return originHost(limaparse(await readFile(join(root, 'config.lima'), 'utf-8')) as { site?: { origin?: unknown } })
+    return originHost(
+      parseCore(await readFile(join(root, 'config.lima'), 'utf-8'), { strict: false }) as {
+        site?: { origin?: unknown }
+      },
+    )
   } catch {
     // a config.lima that does not read stops the build a step later, with its message
     return undefined

@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 import { mkdir, readFile, rm } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve } from 'node:path'
-import { parse as limaparse } from '@limaformat/lima'
+import { parseCore } from '@limaformat/lima'
 import { build } from './index.ts'
 import { logger, withoutVerbose } from './lib/logger.ts'
 import { commentsPort, devOptions, sitePort } from './lib/dev-options.ts'
@@ -41,7 +41,7 @@ const [command, ...rest] = option.rest
 
 // the site's config.lima as the dev server reads it, without its partials (lib/dev-server.ts)
 const siteConfig = async (root: string) =>
-  limaparse(await readFile(join(root, 'config.lima'), 'utf-8')) as Record<string, any> | null
+  parseCore(await readFile(join(root, 'config.lima'), 'utf-8'), { strict: false }) as Record<string, any> | null
 
 // how a server of the site serves: on --port, else on dev.port of its config.lima, else on 8000
 const serving = async (root: string) => {

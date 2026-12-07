@@ -90,19 +90,22 @@ describe('the front matter of a page', () => {
 
   // 2026-11-11: a front matter Lima rejected also failed as "has no title", though its title: was there
   it('fails a front matter Lima cannot read for that alone, not also for the title it could not read', async () => {
-    await site('unread', { 'articles/[a]/a.md': page("title: A\ndescription: 'it''s'\n") })
+    await site('unread', { 'articles/[a]/a.md': page('title: A\ndescription: "it is\n') })
     await assert.rejects(
       published('unread'),
       (error: Error) => error.message.includes('front matter: Lima:') && !error.message.includes('has no title'),
     )
   })
 
-  it('says how to write a date with a time when it has a space for its T', async () => {
+  // Lima 2.0 rejects a date with a space for its T itself, and its message says how to write it
+  it('reports a date with a time that has a space for its T on its line', async () => {
     await site('date-space-time', { 'articles/[a]/a.md': page('title: A\npublishFrom: 2026-11-10 09:00\n') })
     const dev = await quietly(() => loadSite(join('sites', 'date-space-time'), false))
     const warnings = settle(dev.problems, false)
     assert.ok(
-      warnings.some((warning) => warning.includes('publishFrom is not a date (a time needs its T: 2026-11-10T09:00)')),
+      warnings.some(
+        (warning) => warning.includes('a.md:3: front matter: Lima:') && warning.includes('2026-11-10 09:00'),
+      ),
       warnings.join('\n'),
     )
   })

@@ -311,7 +311,7 @@ describe('hostile content, through a whole publish build', () => {
   // review 2026-10-24 (p1): a front matter Lima rejected was dropped, and the draft it held was published
   it('fails a page whose front matter Lima rejects, instead of publishing it without one', async () => {
     await site('bad-lima', page(`title: T\nstatus: draft\nlong: ${'x'.repeat(16385)}\n`, 'Text.\n'))
-    await assert.rejects(publish('bad-lima'), /evil\.md:5: front matter: Lima: scalar exceeds maximum length/)
+    await assert.rejects(publish('bad-lima'), /evil\.md:5: front matter: Lima: .*16384/)
   })
 
   // review 2026-10-24: the {@raw} rule was not applied to the templates of fields

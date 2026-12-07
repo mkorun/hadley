@@ -5,7 +5,7 @@ url: $about
 email: odile@example.org
 address:
   street: 1 Rue Imaginaire
-  postalCode: 00000
+  postalCode: "00000"
   locality: Paris
   country: France
 en:

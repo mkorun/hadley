@@ -38,7 +38,7 @@ export async function readUserConfig(env: NodeJS.ProcessEnv = process.env): Prom
   let parsed: unknown = {}
   if (text !== undefined) {
     try {
-      parsed = limaparse(text) ?? {}
+      parsed = limaparse(text, { strict: true }) ?? {}
     } catch (error) {
       fail(error instanceof Error ? error.message : String(error))
     }

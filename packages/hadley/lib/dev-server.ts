@@ -4,7 +4,7 @@ import { realpathSync, type FSWatcher } from 'node:fs'
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import http from 'node:http'
 import { createServer as createViteServer, createLogger, type InlineConfig } from 'vite'
-import { parse as limaparse } from '@limaformat/lima'
+import { parseCore } from '@limaformat/lima'
 import { build } from '../index.ts'
 import { networkUrls, qrCode, wslNetworking } from './dev-addresses.ts'
 import { commentsPort, localOrigin, portInUse, siteChat, siteEditor, type DevOptions } from './dev-options.ts'
@@ -95,9 +95,10 @@ export async function startDevServer({
   const network = serve.host ? networkUrls(serve, userConfig.dev.hostname, wsl === 'nat' ? {} : undefined) : []
   const https = serve.https ? await devCertificate(userConfig) : undefined
 
-  // Load site config (addon enabled flags + CORS origins)
+  // Load site config (addon enabled flags + CORS origins): without its partials and leniently, as lib/site-config.ts
+  // reads it strictly with them and reports what is wrong
   const configRaw = await readFile(join(siteDir, 'config.lima'), 'utf-8').catch(() => '')
-  const siteConfig = configRaw ? (limaparse(configRaw) as any) : null
+  const siteConfig = configRaw ? (parseCore(configRaw, { strict: false }) as any) : null
 
   // the comments service, when config.lima enables comments: the user's own (lib/forms-service.ts), else the one
   // hadley fetched for its version, else, asked in a terminal, fetched now (lib/forms-install.ts)
