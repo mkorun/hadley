@@ -25,7 +25,7 @@
     "node": ">=24.18.0"
   },
   "dependencies": {
-    "@limaformat/lima": "^0.9.0",
+    "@limaformat/lima": "^2.0.0",
     "@markantolang/parser": "0.5.1",
     "@mkorun/galley": "0.6.0",
     "@mkorun/quad": "^0.2.0",
