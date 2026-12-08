@@ -4,6 +4,20 @@ All notable changes to `@mkorun/hadley` are documented in this file. The format 
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and hadley's versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.10.0] — 2026-12-08
+
+hadley reads front matter and configuration with Lima 2.0, which reads YAML front matter the way YAML does, or tells
+you why not. Front matter that YAML reads the same way builds as before; the few forms Lima 0.9 read in its own way
+are now read as YAML reads them, or refused with a message that names the fix. The starters build as with 0.9.1.
+
+### Changed
+
+- hadley uses Lima 2.0.0. A date with a time needs its seconds, as in `publishFrom: 2026-12-08T09:50:00+01:00`; Lima's
+  message says to add `:00`. A no-break space after a value is text, as in YAML, and Lima warns about it. The
+  [Lima changelog](https://github.com/limaformat/lima/blob/v2.0.0/js/CHANGELOG.md) lists every change in reading.
+- The user configuration is read strictly: a mistake in it stops hadley with Lima's message instead of being skipped.
+- The hems starter quotes its postal code (`"00000"`), which YAML would read as a number.
+
 ## [0.9.1] — 2026-12-03
 
 hadley reads content with Markanto 0.5.1 (language 0.3.2), which parses and formats faster. Content reads and builds
