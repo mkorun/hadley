@@ -128,8 +128,13 @@ describe('the front matter of a page', () => {
       )
     }
     assert.equal((await date('date-iso', '"2030-01-01"')).date?.toISOString(), '2030-01-01T00:00:00.000Z')
-    // Lima trims a no-break space after a value, so this is the day a reader sees
-    assert.equal((await date('date-space', '2030-01-01\u00a0')).date?.toISOString(), '2030-01-01T00:00:00.000Z')
+    // A no-break space is not padding, as in YAML: the value stays text, and the author is told why
+    const space = await date('date-space', '2030-01-01\u00a0')
+    assert.equal(space.date, undefined)
+    assert.ok(
+      space.warnings.some((warning) => warning.includes('U+00A0')),
+      space.warnings.join('\n'),
+    )
     assert.equal(
       (await date('date-time', '"2030-01-01T10:00:00+02:00"')).date?.toISOString(),
       '2030-01-01T08:00:00.000Z',
