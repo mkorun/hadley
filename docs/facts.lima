@@ -3,7 +3,7 @@
 
 version: "0.10.0"
 parts:
-  lima: "2.0.0"
+  lima: "2.1.0"
   markanto: "0.5.1"
   galley: "0.6.0"
   quad: "0.2.0"

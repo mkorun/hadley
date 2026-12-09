@@ -21,12 +21,12 @@
     },
     "packages/hadley": {
       "name": "@mkorun/hadley",
-      "version": "0.9.1",
+      "version": "0.10.0",
       "bin": {
         "hadley": "./hadley.ts",
       },
       "dependencies": {
-        "@limaformat/lima": "^2.0.0",
+        "@limaformat/lima": "^2.1.0",
         "@markantolang/parser": "0.5.1",
         "@mkorun/galley": "0.6.0",
         "@mkorun/quad": "^0.2.0",
@@ -150,7 +150,7 @@
 
     "@img/sharp-win32-x64": ["@img/sharp-win32-x64@0.35.6", "", { "os": "win32", "cpu": "x64" }, "sha512-EUgDbmorr4LYwGXHxhioVad3HkCu3kFVuuDzIQqEKrk6XwOCxXEIgqQchMdZpzfb1rnWLa/jDlC2ZLU5hz6zNQ=="],
 
-    "@limaformat/lima": ["@limaformat/lima@2.0.0", "", {}, "sha512-T6RRHK6FzhoEBejaHakWdA2cMZrWObTc3DXr351jnDdkVpVQj9hTZFZoWUVSRsqBiVT1IALBrV/SrLHVXMLg8A=="],
+    "@limaformat/lima": ["@limaformat/lima@2.1.0", "", {}, "sha512-O7EZ67vLoJOx5Gy96MUCWroCgocm3e9bthdm2ObHqzDoecl8KozVzzpfMkO9mOC+elvrrpjky1R6PXDK4PGvCg=="],
 
     "@markantolang/parser": ["@markantolang/parser@0.5.1", "", { "peerDependencies": { "mdast-util-from-markdown": "2.0.2", "mdast-util-gfm": "3.1.0", "micromark-extension-gfm": "3.0.0" }, "optionalPeers": ["mdast-util-from-markdown", "mdast-util-gfm", "micromark-extension-gfm"], "bin": { "markanto": "dist/cli.js" } }, "sha512-DJa9jKZ9/FWUR8fnGcWljKPrvmlHClaaPdBIWqnkM8VQlxAVOLYrFFSQCiIeFCKAgBa9AZJckCtx+zoPkpBVpA=="],
 
