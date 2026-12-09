@@ -166,6 +166,8 @@ jobs:
         with:
           artifact-ids: ${{ needs.attest.outputs.artifact-id }}
           path: release
+          # One artifact, whose files go into the path itself.
+          merge-multiple: true
       - run: |
           (cd release && sha256sum --check --strict SHA256SUMS)
           flags=()
