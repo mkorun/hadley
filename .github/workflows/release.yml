@@ -1,7 +1,7 @@
 # A release, started by pushing the tag v<version>, the version of packages/hadley/package.json; any other tag stops
 # it. The gate runs on three systems, and the programs of hadley are built and tried on each system they are for
-# (check.yml); then one Linux job builds, without any write permission, the comments service for Linux and macOS
-# (scripts/build-forms.ts: archives and SHA256SUMS) and the npm package (scripts/pack.ts: dist/).
+# (check.yml); then one Linux job builds, without any write permission, the comments service for Linux, macOS and
+# Windows (scripts/build-forms.ts: archives and SHA256SUMS) and the npm package (scripts/pack.ts: dist/).
 # The job attest checks the programs and the archives against their SHA256SUMS, puts the files of the GitHub release
 # together (the programs, install.sh, the archives and one SHA256SUMS over them) and makes the build provenance
 # attestation of these files. Two jobs publish, each in the environment release, which waits for the human's approval:
