@@ -1,5 +1,9 @@
 # A release, started by pushing the tag v<version>, the version of packages/hadley/package.json; any other tag stops
-# it. The gate runs on three systems, and the programs of hadley are built and tried on each system they are for
+# it. The job version takes only a string <major>.<minor>.<patch> or <major>.<minor>.<patch>-<prerelease>: a number has
+# no leading zero and at most 15 digits, which npm reads exactly, and <prerelease> is identifiers of letters, digits
+# and hyphens with dots between them, one of digits alone being such a number. Build metadata, which npm drops, is no
+# part of it, so the GitHub release and the package on npm carry the same version.
+# The gate runs on three systems, and the programs of hadley are built and tried on each system they are for
 # (check.yml); then one Linux job builds, without any write permission, the comments service for Linux, macOS and
 # Windows (scripts/build-forms.ts: archives and SHA256SUMS) and the npm package (scripts/pack.ts: dist/).
 # The job attest checks the programs and the archives against their SHA256SUMS, puts the files of the GitHub release
@@ -14,8 +18,8 @@
 # (attestations: write). npm's trusted publisher takes only a token that names the environment release, so npm is the
 # only job that may ask for one inside that environment; attest runs outside it, before the approval, and the trusted
 # publisher refuses its token.
-# A version with a `-` is a prerelease on GitHub and goes to npm under the dist-tag next, which staging fixes. Every
-# action is pinned to a commit.
+# A version with a <prerelease> is a prerelease on GitHub and goes to npm under the dist-tag next, which staging
+# fixes. Every action is pinned to a commit.
 name: release
 
 on:
@@ -38,12 +42,28 @@ jobs:
           persist-credentials: false
       - id: version
         run: |
-          version=$(jq -r .version packages/hadley/package.json)
+          # a letter or a digit is an ASCII one, whatever the locale of the runner
+          LC_ALL=C
+          # as JSON: only a string comes in quotes, and the shell drops no line end of it
+          version=$(jq -c .version packages/hadley/package.json)
+          number='0|[1-9][0-9]{0,14}'
+          identifier="$number|[0-9]*[A-Za-z-][0-9A-Za-z-]*"
+          canonical="^\"(($number)\.($number)\.($number)(-($identifier)(\.($identifier))*)?)\"$"
+          if [[ ! "$version" =~ $canonical ]]; then
+            printf '%s\n' \
+              "the version $version of packages/hadley/package.json is not a string <major>.<minor>.<patch> or" \
+              '<major>.<minor>.<patch>-<prerelease>, where a number has no leading zero and at most 15 digits, and' \
+              '<prerelease> is identifiers of letters, digits and hyphens with dots between them, one of digits alone' \
+              'being such a number; build metadata, which npm drops, is no part of it' >&2
+            exit 1
+          fi
+          # the matches: 1 the version without its quotes, 5 its prerelease with the hyphen before it, if it has one
+          version=${BASH_REMATCH[1]}
+          if [[ -n "${BASH_REMATCH[5]}" ]]; then prerelease=true; else prerelease=false; fi
           if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
             printf 'the tag %s is not v%s, the version of packages/hadley/package.json\n' "$GITHUB_REF_NAME" "$version" >&2
             exit 1
           fi
-          if [[ "$version" == *-* ]]; then prerelease=true; else prerelease=false; fi
           echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
 
   check:
