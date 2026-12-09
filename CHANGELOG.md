@@ -4,6 +4,17 @@ All notable changes to `@mkorun/hadley` are documented in this file. The format 
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and hadley's versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.10.1] — 2026-12-09
+
+hadley reads front matter and configuration with Lima 2.1. hadley reads them strictly, and strict reading accepts the
+same documents with the same values as in Lima 2.0. The starters build as with 0.10.0.
+
+### Changed
+
+- hadley uses Lima 2.1.0. A date-time written as in Jekyll, such as `2024-01-01 10:00:00 +0100`, is still refused, and
+  Lima's message now gives its spelling: `2024-01-01T10:00:00+01:00`. The
+  [Lima changelog](https://github.com/limaformat/lima/blob/v2.1.0/js/CHANGELOG.md) lists every change.
+
 ## [0.10.0] — 2026-12-08
 
 hadley reads front matter and configuration with Lima 2.0, which reads YAML front matter the way YAML does, or tells
