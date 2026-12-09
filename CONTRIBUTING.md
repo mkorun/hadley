@@ -22,15 +22,15 @@ mise exec -- ./check.sh
 With mise activated in your shell (`mise activate`), you can omit the `mise exec --` prefix.
 
 [`mise.toml`](mise.toml) pins the tools for local development and CI. Its Go pin follows `services/forms/go.mod`.
-hadley requires Node.js 24.18.0 or later. The gate also needs `exiftool`, the Noto fonts for og images and the network
-for `govulncheck`. `packages/hadley` is the package, `services/forms` the comments service in Go, and `scripts` the
-tools of the repository.
+hadley requires Node.js 24.18.0 or later. The gate also needs `exiftool`, the Noto fonts for og images, on Linux `jq`,
+and the network for `govulncheck`. `packages/hadley` is the package, `services/forms` the comments service in Go, and
+`scripts` the tools of the repository.
 
 ## The gate
 
 `./check.sh` passes before every commit and checks formatting, types, lint, line width, the HTML and regex rules,
-the tests under Bun and Node.js, the comments service, and that the history and staged changes hold no secret
-([docs/typescript.md](docs/typescript.md), "Gate"). Run it on its own and read its exit status.
+the release workflow, the tests under Bun and Node.js, the comments service, and that the history and staged changes
+hold no secret ([docs/typescript.md](docs/typescript.md), "Gate"). Run it on its own and read its exit status.
 
 A change that can change what a site's build writes is checked against the current `main` with
 `bun scripts/compare-builds.ts --ref <a checkout of main> --sites <a folder of sites>`, which builds both on copies and

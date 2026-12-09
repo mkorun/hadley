@@ -73,6 +73,10 @@ compiles every template and partial under `sites/*/theme/templates` and finds no
 (without sites, it checks nothing); `scripts/check-content.ts` finds the starters' content and the documentation
 (`docs/`, `README.md`) in canonical Markanto, with front matter in Lima; `scripts/check-links.ts` finds every relative
 link of the documentation leading to a file git tracks, and every anchor naming a heading as GitHub and hadley both name
-it; the tests pass under `bun test` and under `node --test` (ADR 0002), and those that use `TMPDIR` leave it empty (a
+it; `scripts/check-release.ts` finds `.github/workflows/release.yml` holding what it guarantees: the permissions and
+the environment of each job, their order, the artifact the GitHub release takes by its ID, its checksums before the
+release, every action pinned to a commit, and what the scripts of the version and of the artifact ID take and refuse
+(run with bash; on macOS and Windows a script that cannot run as on Linux is left out, and the check says so); the
+tests pass under `bun test` and under `node --test` (ADR 0002), and those that use `TMPDIR` leave it empty (a
 test that writes elsewhere is not caught); `gitleaks` finds no secret in the history or in what is staged, but for the
 examples `.gitleaks.toml` names. The tools are pinned in `package.json` (ADR 0003) and [`mise.toml`](../mise.toml).
