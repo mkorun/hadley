@@ -7,11 +7,12 @@
 # (check.yml); then one Linux job builds, without any write permission, the comments service for Linux, macOS and
 # Windows (scripts/build-forms.ts: archives and SHA256SUMS) and the npm package (scripts/pack.ts: dist/).
 # The job attest checks the programs and the archives against their SHA256SUMS, puts the files of the GitHub release
-# together (the programs, install.sh, the archives and one SHA256SUMS over them) and makes the build provenance
-# attestation of these files. Two jobs publish, each in the environment release, which waits for the human's approval:
-# the job github makes the GitHub release of the tag from the files attest attested, and the job npm stages the package
-# on npm by trusted publishing (OIDC, no token), which needs npm 11.15 and Node.js 22.14.0 or later. The pinned Node.js
-# brings both. npm adds its own provenance and publishes the package when a maintainer approves it with 2FA.
+# together (the programs, install.sh, THIRD_PARTY_LICENSES, the archives and one SHA256SUMS over them) and makes the
+# build provenance attestation of these files. Two jobs publish, each in the environment release, which waits for the
+# human's approval: the job github makes the GitHub release of the tag from the files attest attested, and the job npm
+# stages the package on npm by trusted publishing (OIDC, no token), which needs npm 11.15 and Node.js 22.14.0 or later.
+# The pinned Node.js brings both. npm adds its own provenance and publishes the package when a maintainer approves it
+# with 2FA.
 # Both publishing jobs need attest, so they wait for the approval at the same point, and nothing is staged on npm when
 # the attestation fails. attest hands on the ID of the artifact release it uploaded, and github downloads that ID, not
 # the name. github checks the files against their SHA256SUMS after the download, before it makes the release.
@@ -146,7 +147,7 @@ jobs:
       - id: artifact
         run: |
           if [[ ! "$ARTIFACT_ID" =~ ^[0-9]+$ ]]; then
-            printf 'the ID of the artifact release is %s, which is no number\n' "$ARTIFACT_ID" >&2
+            printf 'expected one decimal ID of the artifact release, found %q\n' "$ARTIFACT_ID" >&2
             exit 1
           fi
           echo "id=$ARTIFACT_ID" >> "$GITHUB_OUTPUT"
