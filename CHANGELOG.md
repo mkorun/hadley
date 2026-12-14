@@ -4,6 +4,14 @@ All notable changes to `@mkorun/hadley` are documented in this file. The format 
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and hadley's versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Security
+
+- The comments service is built with Go 1.27.5. Its `net/http` and `encoding/json` no longer let a request use
+  excessive CPU or memory (GO-2026-7052, GO-2026-7051, GO-2026-7038) or pool an HTTP/2 connection to an HTTPS proxy
+  under the target's authority (GO-2026-7049).
+
 ## [0.10.1] — 2026-12-09
 
 hadley reads front matter and configuration with Lima 2.1. hadley reads them strictly, and strict reading accepts the
