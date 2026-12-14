@@ -4,7 +4,12 @@ All notable changes to `@mkorun/hadley` are documented in this file. The format 
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and hadley's versions follow
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.11.0] — 2026-12-14
+
+hadley splits a page into its front matter and its text with Lima 2.2, as Lima's front matter fences specify. Pages
+that start with `---` and close with a line of `---` read as before; a few rare files read differently (below). The
+block editor saves pages whose front matter refers to `content/meta`, and `hadley dev` gives the editor to pages whose
+address holds a dot. The comments service is built with Go 1.27.5.
 
 ### Security
 
