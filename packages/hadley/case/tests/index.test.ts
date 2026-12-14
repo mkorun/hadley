@@ -184,7 +184,7 @@ describe('frontmatter', () => {
     const doc = '---   \ntitle: X\nbad line\n---\n\nBody.'
     const [error] = extract(doc, {}).parseErrors ?? []
     assert.match(error?.message ?? '', /^front matter: /)
-    assert.equal(error?.start, doc.indexOf('bad line'))
+    assert.equal(error?.line, 3)
   })
 
   // review 2026-10-29: `---x` closed the front matter, and x became text of the body
@@ -192,7 +192,11 @@ describe('frontmatter', () => {
     for (const closing of ['---x', '--- x', '---\tX']) {
       const r = extract(`---\ntitle: Parsed\n${closing}\n\nBody.`, {})
       assert.equal(r.metadata.title, undefined, closing)
-      assert.deepEqual(r.parseErrors?.[0], { message: 'front matter: it has no closing line of ---', start: 0 })
+      assert.deepEqual(r.parseErrors?.[0], {
+        message: 'front matter: it has no closing line of ---',
+        line: 1,
+        column: 1,
+      })
     }
     for (const closing of ['---', '---  ', '---\r']) {
       assert.equal(meta(`---\ntitle: Parsed\n${closing}\n\nBody.`).title, 'Parsed', JSON.stringify(closing))
@@ -205,7 +209,8 @@ describe('frontmatter', () => {
     assert.equal(r.metadata.title, undefined)
     assert.deepEqual(r.parseErrors?.[0], {
       message: 'front matter: it stands between two lines of ---, not in <!--- … --->',
-      start: 0,
+      line: 1,
+      column: 1,
     })
   })
 })

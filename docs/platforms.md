@@ -27,7 +27,7 @@ building on one system but not on another:
   through a link, a junction on Windows among them, is read like any other.
 - **Line ends:** content, front matter and `hadley init` read `\r\n` as `\n`; a template's `\r` stays only inside
   `<pre>`. The block editor writes a file back with the line ends it has, and refuses one that mixes `\r\n` and
-  `\n`; the repositories check out with `\n` (`.gitattributes`).
+  `\n` or holds a `\r` alone; the repositories check out with `\n` (`.gitattributes`).
 - **Files the operating system leaves** are neither read nor published: `.DS_Store` and `._*` (macOS), `Thumbs.db`
   and `desktop.ini` (Windows), in `content/` as in `theme/`, and content cannot name one.
 - **Case:** a file content names, a template a theme includes, the logo and `config.lima` are found only as they are

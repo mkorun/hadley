@@ -15,6 +15,8 @@ import { oneAtATime } from '../plugin.ts'
 import { addOnce, handleUpload, pictureName, wroteItself } from '../upload.ts'
 import { registerPageBlocks } from '../renderer.ts'
 import { parseDocument, type BlockToken } from '../../../case/index.ts'
+import loadSite from '../../../lib/load-site.ts'
+import { renderContent } from '../../../lib/render-content.ts'
 import { locatedPhoto } from '../../../lib/tests/located-photo.ts'
 import sharp from 'sharp'
 
@@ -73,9 +75,9 @@ afterEach(async () => {
 })
 
 function registerMarkantoBlocks(content: string): string[] {
-  const blocks = parseBlocks(content)
-  const getBlockId = registerPageBlocks(blocks, content, tmpFile)
-  return blocks.map((block) => getBlockId(block.start!)!)
+  const doc = parseDocument(content, {})
+  const getBlockId = registerPageBlocks(doc, content, tmpFile)
+  return doc.blocks.map((block) => getBlockId(block.start!)!)
 }
 
 function parseBlocks(content: string): BlockToken[] {
@@ -254,13 +256,22 @@ describe('Markanto editor round trip', () => {
     }
   })
 
-  it('refuses a file that mixes line ends instead of saving it with others', async () => {
-    for (const content of ['Davor.\r\n\r\nBody.\n', 'Davor.\n\nBody.\r\n', 'Davor.\r\rBody.\r']) {
+  // review 2026-12-14: a file with lone CRs was told that it mixes LF and CRLF, of which it has neither
+  it('refuses a file that mixes line ends, or has a lone CR, instead of saving it with others, and says which', async () => {
+    const mixed = /^The file mixes LF and CRLF line ends/
+    const lone = /^The file holds a lone carriage return/
+    for (const [content, says] of [
+      ['Davor.\r\n\r\nBody.\n', mixed],
+      ['Davor.\n\nBody.\r\n', mixed],
+      ['Davor.\r\rBody.\r', lone],
+      ['Davor.\n\nBo\rdy.\n', lone],
+    ] as const) {
       await writeFile(tmpFile, content, 'utf-8')
       const [id] = registerMarkantoBlocks(content)
       const getRes = mockRes()
       await handleGet(mockReq('GET', `/__hadley/block/${id}`), getRes)
       assert.equal(getRes.statusCode, 422)
+      assert.match(JSON.parse(getRes.body).error, says, JSON.stringify(content))
       const patchRes = mockRes()
       await handlePatch(
         mockReq('POST', '/__hadley/patch', JSON.stringify({ blockId: id, newText: 'Body.' }), {
@@ -269,7 +280,7 @@ describe('Markanto editor round trip', () => {
         patchRes,
       )
       assert.equal(patchRes.statusCode, 422)
-      assert.ok(JSON.parse(patchRes.body).error.includes('CRLF'))
+      assert.match(JSON.parse(patchRes.body).error, says, JSON.stringify(content))
       assert.equal(await readFile(tmpFile, 'utf8'), content)
     }
   })
@@ -452,7 +463,13 @@ describe('GET /__hadley/block/:blockId', () => {
       if (b.start === undefined) continue
       const id = crypto.randomUUID()
       startToId.set(b.start, id)
-      blockIdMap.set(id, { filePath: tmpFile, start: b.start, end: b.end!, fileHashAtRender: hash(content) })
+      blockIdMap.set(id, {
+        filePath: tmpFile,
+        start: b.start,
+        end: b.end!,
+        fileHashAtRender: hash(content),
+        options: {},
+      })
     }
     const [, second] = blocks
     const blockId = startToId.get(second.start!)!
@@ -514,6 +531,7 @@ describe('POST /__hadley/patch', () => {
       start: second.start!,
       end: second.end!,
       fileHashAtRender: hash(content),
+      options: {},
     })
 
     const body = JSON.stringify({ blockId, newText: 'Neuer Text.' })
@@ -558,7 +576,7 @@ describe('POST /__hadley/patch', () => {
 
     const blockId = crypto.randomUUID()
     // Fill the map with a wrong hash
-    blockIdMap.set(blockId, { filePath: tmpFile, start: 0, end: 14, fileHashAtRender: 'falscher-hash' })
+    blockIdMap.set(blockId, { filePath: tmpFile, start: 0, end: 14, fileHashAtRender: 'falscher-hash', options: {} })
 
     const body = JSON.stringify({ blockId, newText: 'Neuer Inhalt.' })
     const req = mockReq('POST', '/__hadley/patch', body, { 'content-type': 'application/json' })
@@ -578,6 +596,7 @@ describe('POST /__hadley/patch', () => {
       start: block.start!,
       end: block.end!,
       fileHashAtRender: hash(content),
+      options: {},
     })
 
     const req = mockReq('POST', '/__hadley/patch', JSON.stringify({ blockId, newText: ':::' }), {
@@ -607,6 +626,7 @@ describe('POST /__hadley/patch', () => {
       start: first.start!,
       end: first.end!,
       fileHashAtRender: hash(content),
+      options: {},
     })
 
     const req = mockReq('POST', '/__hadley/patch', JSON.stringify({ blockId, newText: 'Absatz eins geändert.' }), {
@@ -629,6 +649,7 @@ describe('POST /__hadley/patch', () => {
       start: first.start!,
       end: first.end!,
       fileHashAtRender: hash(content),
+      options: {},
     })
 
     const req = mockReq('POST', '/__hadley/patch', JSON.stringify({ blockId, newText: '<m>kaputt' }), {
@@ -655,6 +676,7 @@ describe('POST /__hadley/patch', () => {
       start: block.start!,
       end: block.end!,
       fileHashAtRender: hash(content),
+      options: {},
     })
 
     // The textarea sends newText with a trailing \n (the user pressed Enter)
@@ -741,6 +763,7 @@ describe('POST /__hadley/delete', () => {
       start: block.start!,
       end: block.end!,
       fileHashAtRender: hash(content),
+      options: {},
     })
     return id
   }
@@ -869,7 +892,7 @@ describe('POST /__hadley/move', () => {
     const h = hash(content)
     return blocks.map((b) => {
       const id = crypto.randomUUID()
-      blockIdMap.set(id, { filePath: tmpFile, start: b.start!, end: b.end!, fileHashAtRender: h })
+      blockIdMap.set(id, { filePath: tmpFile, start: b.start!, end: b.end!, fileHashAtRender: h, options: {} })
       return id
     })
   }
@@ -981,6 +1004,7 @@ describe('POST /__hadley/merge', () => {
         start: b.start!,
         end: b.end!,
         fileHashAtRender: h,
+        options: {},
         isParagraph: b.type === 'paragraph',
       })
       return id
@@ -1041,6 +1065,7 @@ describe('POST /__hadley/merge', () => {
         start: b.start!,
         end: b.end!,
         fileHashAtRender: h,
+        options: {},
         isParagraph: b.type === 'paragraph',
       })
       return id
@@ -1067,6 +1092,7 @@ describe('POST /__hadley/merge', () => {
         start: b.start!,
         end: b.end!,
         fileHashAtRender: h,
+        options: {},
         isParagraph: b.type === 'paragraph',
       })
       return id
@@ -1136,12 +1162,12 @@ describe('POST /__hadley/merge', () => {
 describe('registerPageBlocks', () => {
   it('registers the blocks and returns a getBlockId that matches them', () => {
     const rawDoc = '---\ntitle: T\n---\n\nAbsatz eins.\n\nAbsatz zwei.\n'
-    const blocks = parseBlocks(rawDoc)
+    const doc = parseDocument(rawDoc, {})
 
-    const getBlockId = registerPageBlocks(blocks, rawDoc, '/fake/path.md')
+    const getBlockId = registerPageBlocks(doc, rawDoc, '/fake/path.md')
 
     assert.equal(blockIdMap.size, 2)
-    for (const block of blocks) {
+    for (const block of doc.blocks) {
       const id = getBlockId(block.start!)
       assert.equal(typeof id, 'string')
       assert.equal(blockIdMap.has(id!), true)
@@ -1150,11 +1176,11 @@ describe('registerPageBlocks', () => {
 
   it('drops the old entries of the same file on a rebuild', () => {
     const rawDoc = 'Absatz.\n'
-    const blocks = parseBlocks(rawDoc)
-    registerPageBlocks(blocks, rawDoc, '/fake/a.md')
+    const doc = parseDocument(rawDoc, {})
+    registerPageBlocks(doc, rawDoc, '/fake/a.md')
     const firstSize = blockIdMap.size
 
-    registerPageBlocks(blocks, rawDoc, '/fake/a.md')
+    registerPageBlocks(doc, rawDoc, '/fake/a.md')
     assert.equal(blockIdMap.size, firstSize) // no duplicates
   })
 })
@@ -1180,9 +1206,8 @@ describe('the head of a page', () => {
     mockReq('POST', url, JSON.stringify(body), { 'content-type': 'application/json' })
   const register = (content: string) => {
     const doc = parseDocument(content, {})
-    registerPageBlocks(doc.blocks, content, tmpFile, {
+    registerPageBlocks(doc, content, tmpFile, {
       urlPath: '/a/',
-      heads: doc.heads,
       ...(doc.metadata.title !== undefined ? { title: doc.metadata.title } : {}),
       ...(doc.metadata.subtitle !== undefined ? { subtitle: doc.metadata.subtitle } : {}),
     })
@@ -1277,6 +1302,252 @@ describe('the head of a page', () => {
     assert.equal(patch.statusCode, 200)
     assert.equal(await readFile(tmpFile, 'utf8'), '---\ntitle: Neu\nsubtitle: S\n---\nText.\n')
   })
+
+  // the editor's offsets follow from Lima's split of the file (case/prepare-document.ts): the front matter's place,
+  // and every block's after it
+  for (const [name, shaped] of [
+    ['CRLF line ends', (text: string) => text.replace(/\n/g, '\r\n')],
+    ['a byte order mark', (text: string) => `\uFEFF${text}`],
+  ] as const) {
+    it(`edits the front matter and a block of a file with ${name}`, async () => {
+      const edit = async (id: string, expected: string, newText: string) => {
+        const getRes = mockRes()
+        await handleGet(mockReq('GET', `/__hadley/block/${id}`), getRes)
+        assert.equal(JSON.parse(getRes.body).text, expected)
+        const patch = mockRes()
+        await handlePatch(post('/__hadley/patch', { blockId: id, newText }), patch)
+        assert.equal(patch.statusCode, 200, patch.body)
+        return readFile(tmpFile, 'utf8')
+      }
+      const content = shaped('---\ntitle: T\nnote: |\n  one\n---\n\nEins.\n\nZwei.\n')
+      await writeFile(tmpFile, content, 'utf-8')
+      const frontMatter = 'title: Neu\nnote: |\n  one\n  two'
+      const edited = await edit(register(content).frontMatter!.id, 'title: T\nnote: |\n  one', frontMatter)
+      assert.equal(edited, shaped(`---\n${frontMatter}\n---\n\nEins.\n\nZwei.\n`))
+      // a block after the front matter, which is longer now
+      register(edited)
+      const blocks = [...blockIdMap.entries()].filter(([, entry]) => entry.filePath === tmpFile && !entry.fixed)
+      const [last] = blocks.sort(([, a], [, b]) => b.start - a.start)
+      const written = await edit(last![0], 'Zwei.', 'Zwei, anders.')
+      assert.equal(written, shaped(`---\n${frontMatter}\n---\n\nEins.\n\nZwei, anders.\n`))
+    })
+  }
+})
+
+describe('a front matter, a byte order mark and the blocks below them', () => {
+  const register = (content: string) => {
+    const doc = parseDocument(content, {})
+    registerPageBlocks(doc, content, tmpFile, { urlPath: '/a/' })
+    // the blocks of the text, in the order they stand
+    const blocks = [...blockIdMap.entries()].filter(([, entry]) => entry.filePath === tmpFile && !entry.fixed)
+    return {
+      frontMatter: pageHeads.get('/a/')!.frontMatter?.id,
+      blocks: blocks.sort(([, a], [, b]) => a.start - b.start).map(([id]) => id),
+    }
+  }
+  const get = async (id: string) => {
+    const res = mockRes()
+    await handleGet(mockReq('GET', `/__hadley/block/${id}`), res)
+    return JSON.parse(res.body).text
+  }
+  const patch = async (blockId: string, newText: string) => {
+    const res = mockRes()
+    const body = JSON.stringify({ blockId, newText })
+    await handlePatch(mockReq('POST', '/__hadley/patch', body, { 'content-type': 'application/json' }), res)
+    return { status: res.statusCode, body: JSON.parse(res.body), file: await readFile(tmpFile, 'utf8') }
+  }
+
+  // review 2026-12-14: hadley took one mark from the text and Markanto a second, but the offsets counted one: GET gave
+  // the block without its last character, and a save wrote the file without it
+  it('edits a block after two byte order marks as Markanto reads them: over one it passes, one is text', async () => {
+    for (const head of ['---\nnote: Q\n---\n', '']) {
+      const content = `${head}\uFEFF\uFEFFAlpha.\n\nBeta.\n`
+      await writeFile(tmpFile, content, 'utf-8')
+      const [alpha, beta] = register(content).blocks
+      assert.equal(await get(alpha!), '\uFEFFAlpha.')
+      assert.equal(await get(beta!), 'Beta.')
+      const same = await patch(alpha!, '\uFEFFAlpha.')
+      assert.deepEqual([same.status, same.file], [200, content], JSON.stringify(same.body))
+      const edited = await patch(alpha!, '\uFEFFAlpha, edited.')
+      assert.deepEqual([edited.status, edited.file], [200, `${head}\uFEFF\uFEFFAlpha, edited.\n\nBeta.\n`])
+    }
+  })
+
+  // review 2026-12-14: JavaScript's trim() takes U+FEFF as whitespace, Markanto takes it as a character: the line of
+  // it that starts this block was dropped as a blank one, and its line end with it
+  it('keeps a line of U+FEFF alone, which is no blank line', async () => {
+    const content = '---\nnote: Q\n---\n\uFEFF\uFEFF\nAlpha.\n'
+    await writeFile(tmpFile, content, 'utf-8')
+    const [block] = register(content).blocks
+    assert.equal(await get(block!), '\uFEFF\nAlpha.')
+    const edited = await patch(block!, '\uFEFF\nBeta.')
+    assert.deepEqual([edited.status, edited.file], [200, '---\nnote: Q\n---\n\uFEFF\uFEFF\nBeta.\n'])
+    // between two parts and at the end of a block too
+    assert.equal(blankLinesOnce('One.\n\n\uFEFF\n\nTwo.\n\uFEFF'), 'One.\n\n\uFEFF\n\nTwo.\n\uFEFF')
+    // a fence opens with spaces and tabs alone before its marker, and closes with them alone after it
+    assert.equal(blankLinesOnce('\uFEFF```\n\n\nOne.'), '\uFEFF```\n\nOne.')
+    assert.equal(blankLinesOnce('```\na\n```\uFEFF\n\n\nb\n```\t \n\n\nc'), '```\na\n```\uFEFF\n\n\nb\n```\t \n\nc')
+  })
+
+  it('leaves a line of other whitespace alone to Markanto, which refuses it', async () => {
+    const content = 'Alpha.\n'
+    await writeFile(tmpFile, content, 'utf-8')
+    const refused = await patch(register(content).blocks[0]!, 'Alpha.\n\n\u00A0\n\nBeta.')
+    assert.deepEqual([refused.status, refused.file], [422, content])
+    assert.match(refused.body.error, /paragraph line contains only Unicode whitespace/)
+  })
+
+  // review 2026-12-14: a title is its text as the build reads it, trimmed of all that JavaScript takes as whitespace
+  // (case/title.ts). Saved with a U+FEFF alone, the page had a title of nothing, and the publish build stopped
+  it('refuses a title of a U+FEFF alone, which is no title to the build', async () => {
+    const content = '# T\n\nText.\n'
+    await writeFile(tmpFile, content, 'utf-8')
+    register(content)
+    const empty = await patch(pageHeads.get('/a/')!.title!.id, '\uFEFF')
+    assert.deepEqual([empty.status, empty.file], [422, content])
+    assert.equal(empty.body.error, 'A title or subtitle is not empty')
+  })
+
+  // review 2026-12-14: an error without a place is the edit's own. Taken as one of elsewhere, the edit was refused all
+  // the same, but by the check of the other blocks, whose message says nothing of the cause
+  it('refuses an edit past a budget of the parser with what the parser says', async () => {
+    const content = 'Text.\n\nMore.\n'
+    await writeFile(tmpFile, content, 'utf-8')
+    const deep = Array.from({ length: 200 }, (_, depth) => `${'  '.repeat(depth)}- x`).join('\n')
+    const refused = await patch(register(content).blocks[0]!, deep)
+    assert.deepEqual([refused.status, refused.file], [422, content])
+    assert.match(refused.body.error, /^Parse error: the Markanto parser stopped at a resource limit \(/)
+    assert.deepEqual(
+      refused.body.errors.map((error: { local: boolean }) => error.local),
+      [true],
+    )
+  })
+
+  // An error of the front matter has no place among the blocks, so it refuses every edit of its page, as at main: for
+  // this release that is deliberate (review 2026-12-14, the human's decision). Lima reads the front matter untrimmed,
+  // so this one has an error it did not have before
+  it('refuses every edit of a page whose front matter Lima refuses, but the one that mends it', async () => {
+    const content = '---\n  title: T\n---\nText.\n\nMore.\n'
+    await writeFile(tmpFile, content, 'utf-8')
+    const page = register(content)
+    assert.equal(await get(page.frontMatter!), '  title: T')
+    for (const [id, newText] of [
+      [page.blocks[0]!, 'Text, edited.'],
+      [page.blocks[1]!, 'More, edited.'],
+      [page.frontMatter!, '  title: U'],
+    ] as const) {
+      const refused = await patch(id, newText)
+      assert.deepEqual([refused.status, refused.file], [422, content], newText)
+      assert.match(refused.body.error, /^Parse error: front matter: Lima: unexpected indentation/)
+      assert.deepEqual(
+        refused.body.errors.map((error: { local: boolean }) => error.local),
+        [true],
+      )
+    }
+    const mended = await patch(page.frontMatter!, 'title: T')
+    assert.deepEqual([mended.status, mended.file], [200, '---\ntitle: T\n---\nText.\n\nMore.\n'])
+    const below = await patch(register(mended.file).blocks[1]!, 'More, edited.')
+    assert.deepEqual([below.status, below.file], [200, '---\ntitle: T\n---\nText.\n\nMore, edited.\n'])
+  })
+
+  it('refuses an edit that leaves the first line a --- no line closes, as every edit of such a page', async () => {
+    const unclosed = '---\n\nText.\n\nMore.\n'
+    await writeFile(tmpFile, unclosed, 'utf-8')
+    const [rule, , more] = register(unclosed).blocks
+    assert.equal(await get(rule!), '---')
+    for (const [id, newText] of [
+      [rule!, '---'],
+      [more!, 'More, edited.'],
+    ] as const) {
+      const kept = await patch(id, newText)
+      assert.deepEqual([kept.status, kept.file], [422, unclosed], newText)
+      assert.match(kept.body.error, /front matter: it has no closing line of ---/)
+    }
+    // an edit of the first block that makes it such a line is refused too
+    const plain = 'Text.\n\nMore.\n'
+    await writeFile(tmpFile, plain, 'utf-8')
+    const opened = await patch(register(plain).blocks[0]!, '---')
+    assert.deepEqual([opened.status, opened.file], [422, plain])
+  })
+})
+
+// 2026-12-14: the editor read a change of a page with no options, the build reads the page with the site's partials,
+// aliases and defaults: the front matter of a page that refers to a partial failed the editor's check, and every edit
+// of the page was refused
+describe('a page of a site, read by the editor as the build reads it', () => {
+  const CONFIG = `site:
+  origin: https://test.example
+  default:
+    language: en
+    title: Test
+metadata:
+  title:
+    aliases: [titel]
+  subtitle:
+    aliases: [untertitel]
+`
+  const page = (frontMatter: string) => `---\n${frontMatter}\n---\nText.\n\nMore.\n`
+  const BY_ADA = 'title: T\nauthor: $(persons/ada)'
+  let file: string
+
+  /** A site with a person and the article `content`, loaded and registered as the dev server does it. */
+  const open = async (content: string) => {
+    const root = join(tmpDir, 'site')
+    file = join(root, 'content', 'articles', '[a]', 'a.md')
+    await mkdir(join(root, 'content', 'meta', 'persons'), { recursive: true })
+    await mkdir(join(root, 'content', 'articles', '[a]'), { recursive: true })
+    await writeFile(join(root, 'config.lima'), CONFIG)
+    await writeFile(join(root, 'content', 'meta', 'persons', 'ada.lima'), 'name: Ada\n')
+    await writeFile(file, content)
+    const site = await loadSite(root)
+    assert.deepEqual(site.content.en!.pages.a!.metadata.author, { name: 'Ada' })
+    renderContent(site, false, (doc, filePath, rawDoc, heads) => registerPageBlocks(doc, rawDoc, filePath, heads))
+    // the one page's blocks, in the order they stand
+    const blocks = [...blockIdMap.entries()].filter(([, entry]) => !entry.fixed)
+    return {
+      frontMatter: pageHeads.get('/a/')!.frontMatter!.id,
+      blocks: blocks.sort(([, a], [, b]) => a.start - b.start).map(([id]) => id),
+    }
+  }
+  const patch = async (blockId: string, newText: string) => {
+    const res = mockRes()
+    const body = JSON.stringify({ blockId, newText })
+    await handlePatch(mockReq('POST', '/__hadley/patch', body, { 'content-type': 'application/json' }), res)
+    return { status: res.statusCode, error: JSON.parse(res.body).error, file: await readFile(file, 'utf8') }
+  }
+
+  it('saves an edit of a block of a page whose front matter refers to a partial', async () => {
+    const { blocks } = await open(page(BY_ADA))
+    const saved = await patch(blocks[1]!, 'More, edited.')
+    assert.deepEqual([saved.status, saved.file], [200, `---\n${BY_ADA}\n---\nText.\n\nMore, edited.\n`], saved.error)
+  })
+
+  it('saves an edit of that front matter, and refuses one that refers to a partial the site does not have', async () => {
+    const { frontMatter } = await open(page(BY_ADA))
+    const saved = await patch(frontMatter, 'title: New\nauthor: $(persons/ada)')
+    assert.deepEqual([saved.status, saved.file], [200, page('title: New\nauthor: $(persons/ada)')], saved.error)
+    const again = await open(saved.file)
+    const broken = await patch(again.frontMatter, 'title: New\nauthor: $(persons/nobody)')
+    assert.deepEqual([broken.status, broken.file], [422, saved.file])
+    assert.equal(broken.error, 'Parse error: front matter: Lima: unresolved reference: "$(persons/nobody)"')
+  })
+
+  // review 2026-12-14: the page before the edit is read as the page after it, with the options the build read it
+  // with. Read without them, `untertitel` gave no subtitle and the bold line under the title was one, which the edit
+  // then seemed to take away
+  it('reads the page before an edit with the names config.lima gives a field too', async () => {
+    const content = '---\nuntertitel: S\nauthor: $(persons/ada)\n---\n# Heading\n\n__Bold line__\n\nText.\n\nMore.\n'
+    const { blocks } = await open(content)
+    const saved = await patch(blocks[2]!, 'More, edited.')
+    assert.deepEqual([saved.status, saved.file], [200, content.replace('More.', 'More, edited.')], saved.error)
+  })
+
+  it('reads the names config.lima gives a field: one given by two of them is refused', async () => {
+    const { frontMatter } = await open(page(BY_ADA))
+    const twice = await patch(frontMatter, `titel: T\n${BY_ADA}`)
+    assert.deepEqual([twice.status, twice.file], [422, page(BY_ADA)])
+    assert.equal(twice.error, 'Parse error: front matter: titel and title are both the field title; keep one')
+  })
 })
 
 describe('the files of a bundle', () => {
@@ -1338,7 +1609,7 @@ describe('the files of a bundle', () => {
     await writeFile(join(bundle, 'paper.pdf'), 'pdf')
     // the page names the photo: the list says so, for the question before a file is taken away (trash.ts)
     await writeFile(page, '# Page\n\nA photo: ![](photo.jpg).\n')
-    blockIdMap.set('files-block', { filePath: page, start: 0, end: 5, fileHashAtRender: '' })
+    blockIdMap.set('files-block', { filePath: page, start: 0, end: 5, fileHashAtRender: '', options: {} })
     const list = mockRes()
     await serveBundleFile(list, '/__hadley/files/files-block', 'en')
     assert.equal(list.statusCode, 200)
@@ -1365,7 +1636,7 @@ describe('the files of a bundle', () => {
 
   it('takes no file as an image for a name Object knows (review 2026-11-05)', async () => {
     await writeFile(join(bundle, 'plain.constructor'), 'x')
-    blockIdMap.set('files-block', { filePath: page, start: 0, end: 5, fileHashAtRender: '' })
+    blockIdMap.set('files-block', { filePath: page, start: 0, end: 5, fileHashAtRender: '', options: {} })
     const list = mockRes()
     await serveBundleFile(list, '/__hadley/files/files-block', 'en')
     assert.deepEqual(JSON.parse(list.body).files, [{ name: 'plain.constructor', image: false, used: false }])
@@ -1382,7 +1653,13 @@ describe('a picture added to a bundle', () => {
     bundle = join(tmpDir, '[b]')
     await mkdir(bundle)
     await writeFile(join(bundle, 'b.md'), 'Text.\n', 'utf-8')
-    blockIdMap.set('upload-block', { filePath: join(bundle, 'b.md'), start: 0, end: 5, fileHashAtRender: '' })
+    blockIdMap.set('upload-block', {
+      filePath: join(bundle, 'b.md'),
+      start: 0,
+      end: 5,
+      fileHashAtRender: '',
+      options: {},
+    })
     png = await sharp({ create: { width: 4, height: 4, channels: 3, background: '#468' } })
       .png()
       .toBuffer()
@@ -1412,7 +1689,13 @@ describe('a picture added to a bundle', () => {
   it('goes into the bundle, shared by its languages, from a page in a language directory', async () => {
     await mkdir(join(bundle, 'en'))
     await writeFile(join(bundle, 'en', 'b.md'), 'Text.\n')
-    blockIdMap.set('upload-block', { filePath: join(bundle, 'en', 'b.md'), start: 0, end: 5, fileHashAtRender: '' })
+    blockIdMap.set('upload-block', {
+      filePath: join(bundle, 'en', 'b.md'),
+      start: 0,
+      end: 5,
+      fileHashAtRender: '',
+      options: {},
+    })
     assert.equal((await upload('name=map.png', png)).status, 200)
     assert.ok((await readFile(join(bundle, 'map.png'))).equals(png))
   })
@@ -1462,7 +1745,7 @@ describe('a picture added to a bundle', () => {
       assert.equal(answer.status, status, query)
     }
     assert.deepEqual(await readdir(bundle), ['b.md'])
-    blockIdMap.set('upload-block', { filePath: tmpFile, start: 0, end: 5, fileHashAtRender: '' })
+    blockIdMap.set('upload-block', { filePath: tmpFile, start: 0, end: 5, fileHashAtRender: '', options: {} })
     assert.equal((await upload('name=x.png', png)).status, 400)
     assert.deepEqual((await readdir(tmpDir)).sort(), ['[b]'])
   })
@@ -1571,7 +1854,7 @@ describe('a new block below another', () => {
     const content = '- one\n\n\n- two\n\nNext.\n'
     await writeFile(tmpFile, content, 'utf-8')
     const doc = parseDocument(content, {})
-    registerPageBlocks(doc.blocks, content, tmpFile)
+    registerPageBlocks(doc, content, tmpFile)
     const [list] = [...blockIdMap.entries()].filter(([, e]) => e.filePath === tmpFile)
     const res = mockRes()
     await handlePatch(post({ blockId: list![0], newText: 'Inserted after list.\n\n\n', below: true }), res)

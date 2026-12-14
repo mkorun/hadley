@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import quad from '@mkorun/quad'
-import { parse as parseLima, parseCore } from '@limaformat/lima'
+import { parse as parseLima, parseCore, splitFrontMatter } from '@limaformat/lima'
 import { build } from '../../index.ts'
 import { CONTENT_ROOTS, pageFiles } from '../bundles.ts'
 import { frontMatterFiles } from '../build-files.ts'
@@ -82,18 +82,25 @@ const OPTIONAL_PERSON_FIELDS = [
   'github',
 ]
 
+/** The front matter of a page of a starter, where hadley finds it (case/prepare-document.ts): every page has one. */
+function frontMatterOf(source: string) {
+  const split = splitFrontMatter(source)
+  assert.ok(split.kind === 'present')
+  return split
+}
+
 function setField(source: string, name: string, value: string | undefined): string {
-  const lines = source.split('\n')
-  const end = lines.indexOf('---', 1)
-  assert.ok(lines[0] === '---' && end > 0)
-  const start = lines.findIndex((line, i) => i > 0 && i < end && line.startsWith(`${name}:`))
+  const { document, documentStart, documentEnd } = frontMatterOf(source)
+  // the document ends with a line end, so the last of its lines is empty and no line of a field
+  const lines = document.split('\n')
+  const start = lines.findIndex((line) => line.startsWith(`${name}:`))
   if (start !== -1) {
     let stop = start + 1
-    while (stop < end && (lines[stop]!.startsWith(' ') || lines[stop] === '')) stop++
+    while (stop < lines.length - 1 && (lines[stop]!.startsWith(' ') || lines[stop] === '')) stop++
     lines.splice(start, stop - start)
   }
-  if (value !== undefined) lines.splice(1, 0, `${name}: ${value}`)
-  return lines.join('\n')
+  if (value !== undefined) lines.unshift(`${name}: ${value}`)
+  return source.slice(0, documentStart) + lines.join('\n') + source.slice(documentEnd)
 }
 
 function sourceFor(page: Page, field: string, value: string | undefined): string {
@@ -104,8 +111,8 @@ function sourceFor(page: Page, field: string, value: string | undefined): string
   }
   source = setField(source, field, value)
   if (field === 'title' && value === undefined) {
-    const end = source.indexOf('\n---', 4) + 4
-    source = `${source.slice(0, end)}\n# ${page.metadata.title}\n${source.slice(end)}`
+    const { bodyStart } = frontMatterOf(source)
+    source = `${source.slice(0, bodyStart)}# ${page.metadata.title}\n\n${source.slice(bodyStart)}`
   }
   if (field === 'template' && value !== page.template) source = setField(source, 'cover', undefined)
   if (field === 'type' && value === 'note' && !page.metadata.publishFrom)
@@ -169,6 +176,16 @@ const compiled = new Map(
 describe('all starter content with strictUndefined', () => {
   it('names every front matter field documented in docs/content.md', () => {
     assert.deepEqual(Object.keys(OPTIONAL_PAGE_FIELDS).sort(), [...documentedFields].sort())
+  })
+  // review 2026-12-14: no page of a starter tells Lima's split from a search for a line of --- alone. The two differ
+  // where spaces or tabs follow ---, where a line ends otherwise than in LF and after a byte order mark, and a starter
+  // ships no such page (.gitattributes; blanks at the end of a line would not outlive the next editor). So a page made
+  // up for it: its closing line ends in a tab, and the line of --- alone is a rule of its text
+  it('changes a field in the front matter of a page, as far as Lima splits it off', () => {
+    const page = '---\ntitle: T\n---\t\ncover: text, no field\n\n---\n'
+    assert.equal(setField(page, 'cover', undefined), page)
+    assert.equal(setField(page, 'cover', 'a.png'), page.replace('title:', 'cover: a.png\ntitle:'))
+    assert.equal(setField(page, 'title', undefined), page.replace('title: T\n', ''))
   })
   for (const starter of starters) {
     for (const theme of starter === BLANK ? themes : [starter])
@@ -250,7 +267,7 @@ describe('all starter content with strictUndefined', () => {
                 await readFile(join(root, '.hadley/publish', page.urlPath, 'index.html'), 'utf8'),
                 file.file,
               )
-              const front = parseCore(page.source.slice(4, page.source.indexOf('\n---', 4))) as Record<string, unknown>
+              const front = parseCore(frontMatterOf(page.source).document) as Record<string, unknown>
               for (const field of Object.keys(front))
                 assert.ok(Object.hasOwn(OPTIONAL_PAGE_FIELDS, field), `${file.file}: classify ${field}`)
               for (const [field, values] of Object.entries(OPTIONAL_PAGE_FIELDS)) {
@@ -369,7 +386,7 @@ describe('all starter content with strictUndefined', () => {
                   ...language,
                   pages: Object.fromEntries(
                     Object.entries(language.pages).map(([id, page]) => {
-                      const raw = parseLima(page.source.slice(4, page.source.indexOf('\n---', 4)), {
+                      const raw = parseLima(frontMatterOf(page.source).document, {
                         partials: replaced,
                       }) as { author?: string | Record<string, unknown> }
                       // resolvePersons, below, reads the author for the page's language

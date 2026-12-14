@@ -1148,7 +1148,8 @@ function renderFootnote(block: Extract<Block, { type: 'footnoteDefinition' }>, c
   return `${startTag('aside', [['class', 'note'], ['id', `note-${id}`], ...dhi])}${backlinks}${renderInline(block.children, ctx)}</aside>`
 }
 
-export function editorBlocks(result: ParseResult, baseOffset: number, source: string): BlockToken[] {
+/** The blocks of `result`, which Markanto read from `baseOffset` of `file` on, by where they stand in the file. */
+export function editorBlocks(result: ParseResult, baseOffset: number, file: string): BlockToken[] {
   const tree = treeOf(result)
   if (!tree || !result.annotations) return []
   return [...tree.children, ...tree.footnotes]
@@ -1160,7 +1161,7 @@ export function editorBlocks(result: ParseResult, baseOffset: number, source: st
       start: baseOffset + range.start.offset,
       // Without a final line feed in the file, `end` is set as if there were one after the last block: the editor
       // always takes `end - 1` for GET and PATCH, and would otherwise lose the file's last character.
-      end: baseOffset + range.end.offset + (source[range.end.offset - 1] === '\n' ? 0 : 1),
+      end: baseOffset + range.end.offset + (file[baseOffset + range.end.offset - 1] === '\n' ? 0 : 1),
     }))
 }
 

@@ -7,6 +7,7 @@ import { readFile } from 'node:fs/promises'
 import { basename, join as joinPath } from 'node:path'
 import { parseDocument, typographyText } from '../case/index.ts'
 import { readDestination } from '../case/destination.ts'
+import { fieldOf } from '../case/prepare-document.ts'
 import { bundleIdOf, CONTENT_ROOTS, pageFiles, type PageFile } from './bundles.ts'
 import { KNOWN_TYPES, STATES, readFrontMatter } from './front-matter.ts'
 import type { Problem } from './problems.ts'
@@ -22,7 +23,7 @@ import {
   underMaintenance,
   type FieldSchema,
 } from './site-config.ts'
-import { fieldLine } from './lines.ts'
+import { fieldLine, lineAt } from './lines.ts'
 import { logger } from './logger.ts'
 import { fallingBehind, readSourceData, sourceFiles, sourcesOf } from './sources.ts'
 import { resolvePersons } from './persons.ts'
@@ -199,8 +200,7 @@ export async function parsePage(
   if (file.fromSource) {
     const own = parseDocument(source, { partials, aliases: schema.aliases, bundlePath: file.bundleDir, lang: language })
     for (const [spelled, value] of Object.entries(file.fromSource.fields)) {
-      const key = spelled.normalize('NFC')
-      const field = Object.hasOwn(schema.aliases, key) ? schema.aliases[key]! : key
+      const field = fieldOf(spelled, schema.aliases)
       if (Object.hasOwn(own.metadata, field))
         given.push({ message: `the front matter field ${field} is given by sources in config.lima as well` })
       else doc.metadata[field] = value
@@ -230,7 +230,7 @@ export async function parsePage(
   if (!STATES.includes(status)) throw new Error(`${file.file}: status ${status} is not one of ${STATES.join(', ')}`)
 
   const problems: Omit<Problem, 'page'>[] = front.faults.map(({ message, field }) => {
-    const line = fieldLine(source, field)
+    const line = fieldLine(source, field, schema.aliases)
     return line === undefined ? { message } : { message, line }
   })
   problems.push(...given)
@@ -267,7 +267,7 @@ export async function parsePage(
     if (!message) metadata.link = link!.href
     if (message) {
       delete metadata.link
-      const line = fieldLine(source, 'link')
+      const line = fieldLine(source, 'link', schema.aliases)
       problems.push({ message, ...(line === undefined ? {} : { line }) })
     }
   }
@@ -368,11 +368,11 @@ export async function parsePage(
   }
   // what the parser found wrong, with the line it is on, before what was found here; then what it read otherwise than
   // the source may mean, a hint (2026-11-12: Markanto's advisory on indented code reached no one)
-  const lineOf = (start: number | undefined) =>
-    start === undefined ? {} : { line: source.slice(0, start).split('\n').length }
+  const lineOf = (start: number | undefined) => (start === undefined ? {} : { line: lineAt(source, start) })
   const parsed = (doc.parseErrors ?? []).map((error) => ({
     message: error.message,
-    ...lineOf(error.start),
+    // the front matter's error says its line itself; Markanto's says where it starts
+    ...(error.line === undefined ? lineOf(error.start) : { line: error.line }),
     parse: true as const,
   }))
   const hinted = (doc.parseHints ?? []).map((hint) => ({

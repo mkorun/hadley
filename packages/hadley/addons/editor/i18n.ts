@@ -24,6 +24,7 @@ type Key =
   | 'headLost'
   | 'couldNotReadFile'
   | 'mixedLineEnds'
+  | 'fileLoneCarriageReturn'
   | 'loneCarriageReturn'
   | 'couldNotWriteFile'
   | 'contentTypeMustBeJson'
@@ -66,6 +67,8 @@ const MESSAGES: Record<Lang, Record<Key, string>> = {
     headLost: 'Danach wäre der Titel oder Untertitel im Text keiner mehr',
     couldNotReadFile: 'Datei konnte nicht gelesen werden',
     mixedLineEnds: 'Die Datei mischt LF- und CRLF-Zeilenenden; der Editor braucht eine Art durchgehend',
+    fileLoneCarriageReturn:
+      'Die Datei enthält ein einzelnes Wagenrücklaufzeichen (\\r); der Editor braucht durchgehend LF- oder CRLF-Zeilenenden',
     loneCarriageReturn: 'Der Text enthält ein einzelnes Wagenrücklaufzeichen (\\r), das kein Zeilenende ist',
     couldNotWriteFile: 'Datei konnte nicht geschrieben werden',
     contentTypeMustBeJson: 'Content-Type muss application/json sein',
@@ -109,6 +112,8 @@ const MESSAGES: Record<Lang, Record<Key, string>> = {
     headLost: 'This would turn the title or subtitle in the text into something else',
     couldNotReadFile: 'Could not read file',
     mixedLineEnds: 'The file mixes LF and CRLF line ends; the editor needs one kind throughout',
+    fileLoneCarriageReturn:
+      'The file holds a lone carriage return (\\r); the editor needs LF or CRLF line ends throughout',
     loneCarriageReturn: 'The text holds a lone carriage return (\\r), which is no line end',
     couldNotWriteFile: 'Could not write file',
     contentTypeMustBeJson: 'Content-Type must be application/json',

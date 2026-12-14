@@ -5,15 +5,16 @@ import { seen } from './history.ts'
 
 /**
  * Registers every top-level block of a page in blockIdMap, and returns getBlockId, which the renderer calls for each
- * data-hadley-id. It must finish BEFORE the page is rendered (the build calls it before render()). With `page`, its
- * head is registered too, as fixed blocks: the title and subtitle the text gives, and the front matter, which edits a
- * title or subtitle given there; pageHeads names them by the page's URL path.
+ * data-hadley-id. It must finish BEFORE the page is rendered (the build calls it before render()). `doc` is the page as
+ * the build read it: each block keeps what it was read with, so that a change of the page is read the same way
+ * (edits.ts). With `page`, its head is registered too, as fixed blocks: the title and subtitle the text gives, and the
+ * front matter, which edits a title or subtitle given there; pageHeads names them by the page's URL path.
  */
 export function registerPageBlocks(
-  blocks: BlockToken[],
+  doc: Pick<ParsedDocument, 'blocks' | 'heads' | 'options'>,
   rawDoc: string,
   filePath: string,
-  page?: { urlPath: string; heads: ParsedDocument['heads']; title?: string; subtitle?: string; undescribed?: true },
+  page?: { urlPath: string; title?: string; subtitle?: string; undescribed?: true },
 ): (start: number) => string | undefined {
   // the page as the build read it is a version, if it changed (history.ts)
   seen(filePath, rawDoc)
@@ -28,18 +29,22 @@ export function registerPageBlocks(
   const fileHash = createHash('sha256').update(rawDoc).digest('hex')
   const startToId = new Map<number, string>()
   const returnsBefore = carriageReturnsBefore(rawDoc)
+  // the build counts in the file as it is, the editor in its text with LF (source.ts, readSource): with CRLF, a
+  // block moves back by the carriage returns before it, and its end, which falls between \r and \n, goes past the \n
+  const inText = (start: number, end: number) => ({
+    start: start - returnsBefore(start),
+    end: end - returnsBefore(end) + (rawDoc[end - 1] === '\r' ? 1 : 0),
+  })
 
-  for (const block of blocks) {
+  for (const block of doc.blocks) {
     if (block.start === undefined || block.end === undefined) continue
     const id = crypto.randomUUID()
     startToId.set(block.start, id)
-    // the build counts in the file as it is, the editor in its text with LF (source.ts, readSource): with CRLF, a
-    // block moves back by the carriage returns before it, and its end, which falls between \r and \n, goes past the \n
     blockIdMap.set(id, {
       filePath,
-      start: block.start - returnsBefore(block.start),
-      end: block.end - returnsBefore(block.end) + (rawDoc[block.end - 1] === '\r' ? 1 : 0),
+      ...inText(block.start, block.end),
       fileHashAtRender: fileHash,
+      options: doc.options,
       isParagraph: block.type === 'paragraph',
     })
   }
@@ -49,15 +54,15 @@ export function registerPageBlocks(
       const id = crypto.randomUUID()
       blockIdMap.set(id, {
         filePath,
-        start: block.start - returnsBefore(block.start),
-        end: block.end - returnsBefore(block.end) + (rawDoc[block.end - 1] === '\r' ? 1 : 0),
+        ...inText(block.start, block.end),
         fileHashAtRender: fileHash,
+        options: doc.options,
         fixed: true,
         ...(head ? { head } : {}),
       })
       return id
     }
-    const { title, subtitle, frontMatter } = page.heads
+    const { title, subtitle, frontMatter } = doc.heads
     const frontMatterId = frontMatter ? at(frontMatter) : undefined
     // a title or subtitle the text does not give comes from the front matter
     const titleId = title ? at(title, 'title') : page.title !== undefined ? frontMatterId : undefined

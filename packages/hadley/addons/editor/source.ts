@@ -18,11 +18,15 @@ export interface Source {
   crlf: boolean // the file has CRLF throughout, and gets it back on writing
 }
 
+/** Line ends the editor does not edit: LF beside CRLF, or a carriage return alone. */
+export type RefusedLineEnds = 'mixed' | 'loneCarriageReturn'
+
 /**
  * The block offsets count one character for a line end (renderer.ts), so the editor edits a file with CRLF line ends
- * in LF and writes it back with CRLF. A file that mixes line ends could not be written back as it was: it is refused.
+ * in LF and writes it back with CRLF. A file that mixes line ends, or has a carriage return alone, could not be
+ * written back as it was: it is refused, by what it has.
  */
-export async function readSource(filePath: string): Promise<Source | 'unreadable' | 'mixed'> {
+export async function readSource(filePath: string): Promise<Source | 'unreadable' | RefusedLineEnds> {
   let raw: string
   try {
     raw = await readFile(filePath, 'utf-8')
@@ -32,7 +36,8 @@ export async function readSource(filePath: string): Promise<Source | 'unreadable
   const content = lf(raw)
   const crlfs = raw.length - content.length
   const lineFeeds = content.split('\n').length - 1
-  if (content.includes('\r') || (crlfs > 0 && crlfs !== lineFeeds)) return 'mixed'
+  if (content.includes('\r')) return 'loneCarriageReturn'
+  if (crlfs > 0 && crlfs !== lineFeeds) return 'mixed'
   return { content, hash: fileHash(raw), crlf: crlfs > 0 }
 }
 

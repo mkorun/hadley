@@ -1,5 +1,6 @@
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
+import { parseDocument } from '../index.ts'
 import { checkOnlyEditedBlockChanged } from '../integrity.ts'
 
 describe('checkOnlyEditedBlockChanged', () => {
@@ -85,5 +86,21 @@ describe('checkOnlyEditedBlockChanged', () => {
     const newDoc = 'Alpha edited.\n\n<m>anders\n\nCharlie.\n'
     const result = checkOnlyEditedBlockChanged(oldDoc, newDoc, { start: 0, end: 7 })
     assert.equal(result.ok, false)
+  })
+
+  // The check and parseDocument take the place of the text from the same split of the file (prepare-document.ts):
+  // a block the editor names by parseDocument's offsets is the block the check leaves out.
+  test('counts in the file as parseDocument does: after a front matter, a byte order mark, with CRLF', () => {
+    const page = '---\ntitle: T\n---\n\nAlpha.\n\nBravo.\n\nCharlie.\n'
+    const crlf = page.replace(/\n/g, '\r\n')
+    for (const oldDoc of [page, `\uFEFF${page}`, crlf, `\uFEFF${crlf}`]) {
+      const [, bravo, charlie] = parseDocument(oldDoc, {}).blocks
+      const newDoc = oldDoc.replace('Bravo.', 'Bravo and more.')
+      assert.deepEqual(checkOnlyEditedBlockChanged(oldDoc, newDoc, bravo!), { ok: true }, JSON.stringify(oldDoc))
+      const drifted = checkOnlyEditedBlockChanged(oldDoc, newDoc.replace('Charlie.', 'Delta.'), bravo!)
+      assert.equal(drifted.ok, false)
+      assert.equal(drifted.mismatch?.start, charlie!.start)
+      assert.equal(oldDoc.slice(drifted.mismatch?.start, drifted.mismatch?.end), 'Charlie.')
+    }
   })
 })

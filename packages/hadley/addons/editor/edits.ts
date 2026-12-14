@@ -12,6 +12,9 @@ import { t } from './i18n.ts'
 import { lf } from '../../lib/platform.ts'
 import { fileHash, keepVersions, readSource, written } from './source.ts'
 
+/** What the editor says of a file whose line ends it does not edit (source.ts). */
+const REFUSED_LINE_ENDS = { mixed: 'mixedLineEnds', loneCarriageReturn: 'fileLoneCarriageReturn' } as const
+
 export async function handleGet(req: IncomingMessage, res: ServerResponse): Promise<void> {
   const lang = getLang(req)
   const blockId = (req.url ?? '').slice('/__hadley/block/'.length).split('?')[0]
@@ -20,7 +23,7 @@ export async function handleGet(req: IncomingMessage, res: ServerResponse): Prom
 
   const source = await readSource(entry.filePath)
   if (source === 'unreadable') return send(res, 500, { error: t(lang, 'couldNotReadFile') })
-  if (source === 'mixed') return send(res, 422, { error: t(lang, 'mixedLineEnds') })
+  if (typeof source === 'string') return send(res, 422, { error: t(lang, REFUSED_LINE_ENDS[source]) })
   const { content } = source
 
   // the offsets are those of the file as it was rendered: one that changed since is reloaded first (spec 5.4 took the
@@ -32,6 +35,12 @@ export async function handleGet(req: IncomingMessage, res: ServerResponse): Prom
 }
 
 /**
+ * A line without the spaces and tabs around it, the whitespace Markanto takes in a line: one of nothing else is blank.
+ * `trim()` takes more, U+FEFF among it, which is a character of the text (review 2026-12-14).
+ */
+const unspaced = (line: string) => line.replace(/^[ \t]+|[ \t]+$/g, '')
+
+/**
  * A block's text with one blank line between its parts, as Markanto writes them, and none at its start or its end:
  * Enter pressed to make room for a paragraph left two blank lines in the file (2026-11-05). Inside a code fence every
  * line stays as it is.
@@ -40,17 +49,17 @@ export function blankLinesOnce(text: string): string {
   const lines: string[] = []
   let fence: { mark: string; length: number } | undefined
   for (const line of text.split('\n')) {
-    const marker = /^\s*(`{3,}|~{3,})/.exec(line)?.[1]
+    const marker = /^[ \t]*(`{3,}|~{3,})/.exec(line)?.[1]
     if (fence) {
-      if (marker && marker[0] === fence.mark && marker.length >= fence.length && line.trim() === marker)
+      if (marker && marker[0] === fence.mark && marker.length >= fence.length && unspaced(line) === marker)
         fence = undefined
     } else {
-      if (line.trim() === '' && (lines.length === 0 || lines.at(-1)!.trim() === '')) continue
+      if (unspaced(line) === '' && (lines.length === 0 || unspaced(lines.at(-1)!) === '')) continue
       if (marker) fence = { mark: marker[0]!, length: marker.length }
     }
     lines.push(line)
   }
-  while (!fence && lines.length > 0 && lines.at(-1)!.trim() === '') lines.pop()
+  while (!fence && lines.length > 0 && unspaced(lines.at(-1)!) === '') lines.pop()
   return lines.join('\n')
 }
 
@@ -85,7 +94,7 @@ export async function handlePatch(req: IncomingMessage, res: ServerResponse): Pr
 
   const source = await readSource(entry.filePath)
   if (source === 'unreadable') return send(res, 500, { error: t(lang, 'couldNotReadFile') })
-  if (source === 'mixed') return send(res, 422, { error: t(lang, 'mixedLineEnds') })
+  if (typeof source === 'string') return send(res, 422, { error: t(lang, REFUSED_LINE_ENDS[source]) })
   const { content } = source
 
   // Hash check: no blind overwrite after a concurrent edit (spec 5.5, ADR-7)
@@ -114,9 +123,10 @@ export async function handlePatch(req: IncomingMessage, res: ServerResponse): Pr
   // edit is refused only when an error overlaps the block being edited (`local`, file-absolute in the NEW document:
   // [entry.start, entry.start + normalizedText.length + 1)); an unrelated error elsewhere that was there before does
   // NOT refuse it (it used to be a gate for the whole document, see the documentation audit 2026-09; the integrity
-  // check below is what makes that safe). A diagnostic without `start`/`end` (rare, for example a resource budget) is
-  // taken as `local`. The messages come from the Markanto parser itself and stay untranslated.
-  const patchResult = parseDocument(patched, {})
+  // check below is what makes that safe). A diagnostic without `start`/`end` is taken as `local`: an error of the
+  // front matter and a problem of the title, which so refuse every edit of their page, and rarely one of Markanto, for
+  // example a resource budget. The messages come from the Markanto parser itself and stay untranslated.
+  const patchResult = parseDocument(patched, entry.options)
   if (patchResult.parseErrors?.length) {
     const newBlockEnd = entry.start + normalizedText.length + 1
     const errors = patchResult.parseErrors.map((e) => ({
@@ -146,7 +156,7 @@ export async function handlePatch(req: IncomingMessage, res: ServerResponse): Pr
   // A title or subtitle the text gives stays one: neither its own edit (`one__ two __three` would close `__` early)
   // nor a front matter that gives one may turn its line into a paragraph, which could then be deleted (review
   // 2026-11-05). The integrity check above compares Markanto's blocks before the title is taken: it cannot see this.
-  const before = parseDocument(content, {}).heads
+  const before = parseDocument(content, entry.options).heads
   for (const kind of ['title', 'subtitle'] as const)
     if (before[kind] && !patchResult.heads[kind]) return send(res, 422, { error: t(lang, 'headLost') })
 
@@ -187,7 +197,7 @@ export async function handleDelete(req: IncomingMessage, res: ServerResponse): P
 
   const source = await readSource(entry.filePath)
   if (source === 'unreadable') return send(res, 500, { error: t(lang, 'couldNotReadFile') })
-  if (source === 'mixed') return send(res, 422, { error: t(lang, 'mixedLineEnds') })
+  if (typeof source === 'string') return send(res, 422, { error: t(lang, REFUSED_LINE_ENDS[source]) })
   const { content } = source
 
   if (source.hash !== entry.fileHashAtRender) {
@@ -251,7 +261,7 @@ export async function handleMove(req: IncomingMessage, res: ServerResponse): Pro
 
   const source = await readSource(entry.filePath)
   if (source === 'unreadable') return send(res, 500, { error: t(lang, 'couldNotReadFile') })
-  if (source === 'mixed') return send(res, 422, { error: t(lang, 'mixedLineEnds') })
+  if (typeof source === 'string') return send(res, 422, { error: t(lang, REFUSED_LINE_ENDS[source]) })
   const { content } = source
 
   if (source.hash !== entry.fileHashAtRender) {
@@ -325,7 +335,7 @@ export async function handleMerge(req: IncomingMessage, res: ServerResponse): Pr
 
   const source = await readSource(entry.filePath)
   if (source === 'unreadable') return send(res, 500, { error: t(lang, 'couldNotReadFile') })
-  if (source === 'mixed') return send(res, 422, { error: t(lang, 'mixedLineEnds') })
+  if (typeof source === 'string') return send(res, 422, { error: t(lang, REFUSED_LINE_ENDS[source]) })
   const { content } = source
 
   if (source.hash !== entry.fileHashAtRender) {

@@ -593,6 +593,12 @@ describe('the outputs of a page in a publish build', () => {
       publish('cover', { [cover]: page('title: C\ncover: cover.png\n') }),
       /c\.md:\d+: cover cover\.png is used nowhere: the template article has no "cover" image config/,
     )
+    // review 2026-12-14: on the line of its key as it is written, also under another name of the field
+    const aliased = `${CONFIG}metadata:\n  cover:\n    aliases: [bild]\n`
+    await assert.rejects(
+      publish('cover-alias', { [cover]: page('title: C\nbild: missing.png\n') }, 'publish', TEMPLATE, aliased),
+      /c\.md:4: cover missing\.png does not exist/,
+    )
   })
 
   // services/forms/CONTRACT.md C10: the comments tool writes another language's comments into that language's folder

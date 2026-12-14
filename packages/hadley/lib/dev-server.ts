@@ -334,9 +334,11 @@ export async function startDevServer({
               res.end(text)
               return
             }
-            // Pass through: Vite internals, the comments service, assets (contain .), query strings
+            // Pass through: Vite internals, the comments service, assets (contain . and do not end in /, as a page
+            // does), query strings
             const toService = hasComments && COMMENTS_PATHS.some((path) => url.startsWith(path))
-            if (url.startsWith('/@') || toService || url.includes('.') || url.includes('?')) {
+            const asset = url.includes('.') && !url.endsWith('/')
+            if (url.startsWith('/@') || toService || asset || url.includes('?')) {
               return next()
             }
             // /autor/ → autor/index.html, / → index.html; decoded, and inside the output directory (lib/dev-guard.ts
@@ -346,7 +348,6 @@ export async function startDevServer({
             if (!resolve(filePath).startsWith(resolve(siteTmp) + sep)) return next()
             await pagesReady()
             try {
-              await access(filePath, constants.F_OK)
               await serveHtml(res, filePath, 200)
             } catch {
               // the 404 page of the language the path begins with, else the default language's, as deploy.md has
@@ -476,8 +477,7 @@ export async function startDevServer({
         localServer: true,
         ...(editor
           ? {
-              blockEditorHook: (blocks, filePath, rawDoc, page) =>
-                editor.registerPageBlocks(blocks, rawDoc, filePath, page),
+              blockEditorHook: (doc, filePath, rawDoc, page) => editor.registerPageBlocks(doc, rawDoc, filePath, page),
             }
           : {}),
       })

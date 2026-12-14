@@ -1,8 +1,8 @@
 # Content
 
-A page is a Markdown file of a bundle (site.md): its front matter in [Lima](https://limaformat.dev) between `---`
-lines, then its text in [Markanto](https://markanto.org). Content is untrusted: hadley writes what it says escaped,
-and a page cannot make hadley read outside its bundle or write outside the site's output.
+A page is a Markdown file of a bundle (site.md): its front matter in [Lima](https://limaformat.dev) between two lines
+of `---` ("Front matter"), then its text in [Markanto](https://markanto.org). Content is untrusted: hadley writes what
+it says escaped, and a page cannot make hadley read outside its bundle or write outside the site's output.
 
 ## Title
 
@@ -26,6 +26,10 @@ tags: [beginnings, tools]
 author: $(persons/ada)
 ---
 ```
+
+hadley splits a page as Lima's [front matter fences](https://limaformat.dev/docs/front-matter-fences/) specify: the
+front matter stands between the file's first line, `---`, and the next line of `---`, and the text starts on the line
+after that. A first line of `---` that no line closes is a problem, which stops a publish build of the page.
 
 | Field |  |
 | --- | --- |

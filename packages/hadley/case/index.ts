@@ -30,6 +30,8 @@ export interface ParsedDocument {
   parseHints?: ParseErrorInfo[]
   /** The front matter could not be read at all (PreparedDocument). */
   frontMatterUnread?: true
+  /** What it was read with: a change of the same file is read with these, as the block editor does (addons/editor). */
+  options: CaseOptions
 }
 
 /** Reads the front matter and parses the content with the Markanto reference parser; render() turns it into HTML. */
@@ -41,7 +43,7 @@ export function parseDocument(rawDoc: string, options: CaseOptions): ParsedDocum
   const whole = parseMarkanto(md, PARSE_OPTIONS)
   const { parsed, title, subtitle, problems } = takeTitle(whole, metadata)
   // the blocks takeTitle took out of the text are its first two, in the order they stand
-  const taken = title === undefined ? [] : editorBlocks(whole, baseOffset, md)
+  const taken = title === undefined ? [] : editorBlocks(whole, baseOffset, rawDoc)
   const heads: ParsedDocument['heads'] = {
     ...(title !== undefined && taken[0] ? { title: { ...taken[0], type: 'title' } } : {}),
     ...(subtitle !== undefined && taken[1] ? { subtitle: { ...taken[1], type: 'subtitle' } } : {}),
@@ -78,8 +80,9 @@ export function parseDocument(rawDoc: string, options: CaseOptions): ParsedDocum
     metadata,
     parsed,
     baseOffset,
-    blocks: editorBlocks(parsed, baseOffset, md),
+    blocks: editorBlocks(parsed, baseOffset, rawDoc),
     heads,
+    options,
     ...(parseErrors.length ? { parseErrors } : {}),
     ...(parseHints.length ? { parseHints } : {}),
     ...(frontMatterUnread ? { frontMatterUnread } : {}),

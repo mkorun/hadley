@@ -2,12 +2,16 @@
  * The blocks of the pages the build registered (renderer.ts), which the editor's routes act on: each block's file and
  * offsets by its id, and each page's head (its title, subtitle and front matter) by its URL path.
  */
+import type { CaseOptions } from '../../case/index.ts'
 
 export interface BlockMapEntry {
   filePath: string
   start: number // JS string index in the whole file (front matter and H1 included)
   end: number // exclusive: the position after the closing \n
   fileHashAtRender: string
+  // what the build read the page with, the site's partials, aliases and defaults (lib/load-site.ts): a change of the
+  // page is read with the same (edits.ts)
+  options: CaseOptions
   isParagraph?: boolean
   // a page's title, subtitle or front matter: edited as a block, never moved, merged or deleted
   fixed?: boolean

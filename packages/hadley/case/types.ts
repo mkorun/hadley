@@ -101,11 +101,15 @@ export type Built =
  * overlap with an edited block directly. Present whenever the underlying
  * `Diagnostic.range` was set (markanto-js ≥0.1.1); a diagnostic can still omit
  * it (e.g. a resource-budget diagnostic has no single offending span).
+ * An error of the front matter has no offsets: `line` and `column` place it in the file, both one-based and the
+ * column in Unicode code points, as Lima counts them (prepare-document.ts); it may have neither, or the line alone.
  */
 export interface ParseErrorInfo {
   message: string
   start?: number
   end?: number
+  line?: number
+  column?: number
 }
 
 /** A heading of the content, as the theme's heading template gets it (RenderOptions.heading). */

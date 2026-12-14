@@ -16,6 +16,7 @@ import { spawnSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { checkCanonical } from '@markantolang/parser'
 import { prepareDocument } from '../packages/hadley/case/prepare-document.ts'
+import { lineAt } from '../packages/hadley/lib/lines.ts'
 import { readMetaFiles } from '../packages/hadley/lib/site-config.ts'
 
 export type Finding = { problem: string; canonical?: string }
@@ -34,16 +35,19 @@ export function firstDifference(text: string, other: string): number {
 
 /** What is wrong with a page `source`, whose front matter may reference `partials`; nothing for a canonical page. */
 export function checkPage(source: string, partials: Record<string, unknown>): Finding | undefined {
-  const { md, baseOffset, frontMatterErrors } = prepareDocument(source, { partials })
+  const { baseOffset, frontMatterErrors } = prepareDocument(source, { partials })
   if (frontMatterErrors) return { problem: frontMatterErrors.map((error) => error.message).join('; ') }
   // the line breaks right after the front matter separate it from the text and are no part of the text
-  const separator = md.match(/^(?:\r?\n)*/)![0]
+  const separator = source.slice(baseOffset).match(/^(?:\r?\n)*/)![0]
   const head = source.slice(0, baseOffset + separator.length)
-  const text = md.slice(separator.length)
-  const result = checkCanonical(text)
+  const text = source.slice(head.length)
+  // Markanto passes over one U+FEFF at the start of what it reads, the byte order mark of a file. The text does not
+  // start a file (the mark hadley passed over is part of `head`): a U+FEFF it begins with is a character, and stays one
+  // behind a mark of its own
+  const result = checkCanonical(text.startsWith('\uFEFF') ? `\uFEFF${text}` : text)
   if (result.status === 'canonical') return undefined
   if (result.status === 'noncanonical') {
-    const before = head.split('\n').length - 1
+    const before = lineAt(source, head.length) - 1
     return {
       problem: `line ${before + firstDifference(text, result.canonical)} differs from the canonical Markanto`,
       canonical: head + result.canonical,

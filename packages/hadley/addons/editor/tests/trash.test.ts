@@ -24,7 +24,7 @@ beforeEach(async () => {
   await writeFile(join(bundle, 'gone.png'), 'gone')
   await writeFile(join(bundle, 'kept.png'), 'kept')
   await writeFile(join(root, 'outside.png'), 'outside')
-  blockIdMap.set('b1', { filePath: join(bundle, 'a.md'), start: 0, end: 10, fileHashAtRender: '' })
+  blockIdMap.set('b1', { filePath: join(bundle, 'a.md'), start: 0, end: 10, fileHashAtRender: '', options: {} })
   startHistory(root)
   server = http.createServer((req, res) => void handleTrash(req, res, 'en'))
   server.listen(0, 'localhost')

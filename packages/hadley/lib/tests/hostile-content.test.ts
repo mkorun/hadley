@@ -542,7 +542,7 @@ describe('hostile content, through a whole publish build', () => {
   it('gives the editor each block of a page exactly as its source holds it', async () => {
     const root = await site('editor', EVIL)
     await quietly('editor', 'dev', {
-      blockEditorHook: (blocks, filePath, rawDoc) => registerPageBlocks(blocks, rawDoc, filePath),
+      blockEditorHook: (doc, filePath, rawDoc) => registerPageBlocks(doc, rawDoc, filePath),
     })
     const html = await readFile(join(root, '.hadley', 'dev', 'evil', 'index.html'), 'utf8')
     const texts: string[] = []

@@ -97,6 +97,58 @@ describe('the front matter of a page', () => {
     )
   })
 
+  // the line is Lima's, counted from where its split finds the front matter (docs/content.md): before, a lone CR
+  // ended no line, and such a file had no front matter
+  it('reports what Lima refuses on its line of the file, whichever way the lines end', async () => {
+    for (const [name, end] of [
+      ['lf', '\n'],
+      ['crlf', '\r\n'],
+      ['cr', '\r'],
+    ] as const) {
+      const lines = ['\uFEFF---', 'title: A', '', 'bad line', '---', 'Text.\n']
+      await site(`lines-${name}`, { 'articles/[a]/a.md': lines.join(end) })
+      const dev = await quietly(() => loadSite(join('sites', `lines-${name}`), false))
+      const warnings = settle(dev.problems, false)
+      assert.ok(
+        warnings.some((warning) => warning.endsWith('a.md:4: front matter: Lima: unrecognised line: "bad line"')),
+        warnings.join('\n'),
+      )
+    }
+  })
+
+  // review 2026-12-14: the first "at line" of the message was taken out, which here stands in what Lima quotes
+  it('reports what Lima quotes of the front matter as it stands, without the line Lima counts', async () => {
+    await site('quoted-line', { 'articles/[a]/a.md': '---\nbad at line 8\n---\nText.\n' })
+    const dev = await quietly(() => loadSite(join('sites', 'quoted-line'), false))
+    const warnings = settle(dev.problems, false)
+    assert.ok(
+      warnings.some((warning) => warning.endsWith('a.md:2: front matter: Lima: unrecognised line: "bad at line 8"')),
+      warnings.join('\n'),
+    )
+  })
+
+  // the line of what Markanto refuses counts the front matter's lines as the split ends them, a lone CR too
+  it('reports what Markanto refuses on its line of the file, whichever way the lines end', async () => {
+    for (const [name, end] of [
+      ['lf', '\n'],
+      ['crlf', '\r\n'],
+      ['cr', '\r'],
+    ] as const) {
+      await site(`fence-${name}`, { 'articles/[a]/a.md': ['---', 'title: T', '---', ':::'].join(end) })
+      const dev = await quietly(() => loadSite(join('sites', `fence-${name}`), false))
+      const warnings = settle(dev.problems, false)
+      assert.ok(
+        warnings.some((warning) => warning.endsWith('a.md:4: unclosed fenced container')),
+        warnings.join('\n'),
+      )
+    }
+  })
+
+  it('reports a front matter that no line closes on the line that opens it', async () => {
+    await site('unclosed', { 'articles/[a]/a.md': '---\ntitle: A\n\nText.\n' })
+    await assert.rejects(published('unclosed'), /a\.md:1: front matter: it has no closing line of ---/)
+  })
+
   // Lima 2.0 rejects a date with a space for its T itself, and its message says how to write it
   it('reports a date with a time that has a space for its T on its line', async () => {
     await site('date-space-time', { 'articles/[a]/a.md': page('title: A\npublishFrom: 2026-11-10 09:00\n') })
@@ -176,6 +228,11 @@ describe('the front matter of a page', () => {
     }
     await site('sitemap', { 'articles/[a]/a.md': page('title: A\nsitemap: "false"\n') })
     await assert.rejects(published('sitemap'), /a\.md:3: the front matter field sitemap is not true or false/)
+    // review 2026-12-14: on the line of its key as it is written, also under another name of the field
+    await site('sitemap-alias', { 'articles/[a]/a.md': page('title: A\nplan: 7\n') })
+    const config = join(dir, 'sites', 'sitemap-alias', 'config.lima')
+    await writeFile(config, `${await readFile(config, 'utf8')}metadata:\n  sitemap:\n    aliases: [plan]\n`)
+    await assert.rejects(published('sitemap-alias'), /a\.md:3: the front matter field sitemap is not true or false/)
   })
 })
 

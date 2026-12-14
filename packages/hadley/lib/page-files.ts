@@ -121,7 +121,7 @@ export async function buildFiles(options: FilesOptions): Promise<{
 
 /** A failure as a problem of the page, with the line of the node or field it is about when there is one. */
 function problemOf(page: Page, { message, node, field, hint }: Failure): Problem {
-  const line = node === undefined ? fieldLine(page.source, field) : nodeLine(page, node)
+  const line = node === undefined ? fieldLine(page.source, field, page.doc.options.aliases ?? {}) : nodeLine(page, node)
   return { page, message, ...(line === undefined ? {} : { line }), ...(hint ? { hint } : {}) }
 }
 /**

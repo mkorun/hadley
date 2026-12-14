@@ -1,8 +1,9 @@
-// case — frontmatter extraction, shared by parseDocument() and the post-patch
-// integrity check (integrity.ts), which both need the exact same md/baseOffset
-// split for a raw document. The title comes from the syntax tree (title.ts).
+// case — the front matter of a raw document, shared by parseDocument() and the post-patch integrity check
+// (integrity.ts), which both need the exact same md/baseOffset for it. Where the front matter stands is not decided
+// here: Lima's splitFrontMatter says (docs/content.md). The title comes from the syntax tree (title.ts).
 
-import { LimaError, parse as limaparse } from '@limaformat/lima'
+import { LimaError, parse as limaparse, splitFrontMatter } from '@limaformat/lima'
+import { normalizeTransport } from '@markantolang/parser'
 import type { CaseOptions, ParseErrorInfo } from './types.ts'
 
 /**
@@ -11,9 +12,22 @@ import type { CaseOptions, ParseErrorInfo } from './types.ts'
  */
 export const PARSE_OPTIONS = { errorRecovery: true, resourceBudget: { maxFrames: 128 } } as const
 
+/**
+ * The field a key of the front matter names: the key in Unicode's composed form (NFC), or the field `aliases` makes
+ * it another name of (metadata.<field>.aliases in config.lima).
+ */
+export function fieldOf(key: string, aliases: Record<string, string>): string {
+  const composed = key.normalize('NFC')
+  return Object.hasOwn(aliases, composed) ? aliases[composed]! : composed
+}
+
 export interface PreparedDocument {
+  /** The text Markanto reads: the file from the line after the closing --- on, or all of it without a front matter
+   * that closes. */
   md: string
   metadata: Record<string, any>
+  /** Where Markanto counts from in the file, so that block.start and block.end point into it directly (JS string
+   * indices): the start of `md`, or the character after the byte order mark Markanto passes over there. */
   baseOffset: number
   /** Why the front matter is not what it says: Lima rejected it (it is then empty), or it gives a field twice; a
    * published page fails on it. */
@@ -25,57 +39,56 @@ export interface PreparedDocument {
   frontMatterRange?: { start: number; end: number }
 }
 
+/** A message of Lima without the line Lima counts, which follows what the message says and stands before its hint:
+ * what the message quotes of the front matter stays as it is. */
+function withoutLine(message: string, line: number): string {
+  const position = ` at line ${line}`
+  const at = message.lastIndexOf(position)
+  return at === -1 ? message : message.slice(0, at) + message.slice(at + position.length)
+}
+
 export function prepareDocument(rawDoc: string, options: CaseOptions): PreparedDocument {
-  // a byte order mark is not part of the text: the front matter starts after it, and so do the parser's offsets
-  const bom = rawDoc.startsWith('\uFEFF') ? 1 : 0
-  let md = rawDoc.slice(bom)
+  const split = splitFrontMatter(rawDoc)
+  // the text is what follows the front matter; all of the file, where it has none that closes
+  const [md, textStart] = split.kind === 'present' ? [split.body, split.bodyStart] : [rawDoc, 0]
+  // Markanto passes over one byte order mark at the start of its text and counts after it: hadley takes none away
+  // and asks Markanto whether it did, so that the offsets cannot differ from what the parser read
+  const baseOffset = textStart + (normalizeTransport(md).report.hadBom ? 1 : 0)
+  const frontMatterRange = split.kind === 'present' ? { start: split.documentStart, end: split.documentEnd } : undefined
 
   /**
-   * Extract frontmatter (Lima)
+   * Read the front matter (Lima)
    */
   let frontMeta: Record<string, any> = {}
   let frontMatterError: ParseErrorInfo | undefined
-  let frontMatterRange: PreparedDocument['frontMatterRange']
-  if (md.startsWith('<!---')) {
-    // the form of an HTML comment is gone: the page says so rather than showing its front matter as text
-    frontMatterError = { message: 'front matter: it stands between two lines of ---, not in <!--- … --->', start: bom }
-  } else if (/^---[^\S\r\n]*\r?\n/u.test(md)) {
-    // the closing line of --- is a whole line, as the opening one: `---x` is text of the front matter
-    const frontMatter = md.match(/^(---[^\S\r\n]*\r?\n)(.*?)^---[^\S\r\n]*(\r?\n|$)/msu)
-    if (!frontMatter) frontMatterError = { message: 'front matter: it has no closing line of ---', start: bom }
-    if (frontMatter) {
-      const [, opening = '', inner = '', lineEnd = ''] = frontMatter
-      frontMatterRange = { start: bom + opening.length, end: bom + opening.length + inner.length }
-      // the line end after the closing line stays the body's, as it always was
-      md = md.slice(frontMatter[0].length - lineEnd.length)
-      const text = inner.trim()
-      try {
-        // strict (Lima Core §10), as hadley reads every Lima file of a site (lib/site-config.ts)
-        frontMeta = limaparse(text, {
-          strict: true,
-          ...(options.partials === undefined ? {} : { partials: options.partials }),
-        })
-      } catch (e) {
-        // Bun gives every error a line of its own, of the JavaScript that threw it
-        const line = e instanceof LimaError ? e.line : undefined
-        // the error's line counts in `text`, which starts this far into the document
-        const textStart = bom + opening.length + inner.indexOf(text)
-        frontMatterError = {
-          // Lima counts the line in the front matter; `start` places it in the document, and the problem names it
-          message: `front matter: ${(e instanceof Error ? e.message : String(e)).replace(/ at line \d+/, '')}`,
-          ...(typeof line === 'number' && line >= 1
-            ? {
-                start:
-                  textStart +
-                  text
-                    .split('\n')
-                    .slice(0, line - 1)
-                    .join('\n').length +
-                  (line > 1 ? 1 : 0),
-              }
-            : {}),
-        }
+  if (split.kind === 'malformed') {
+    const { line, column } = split.finding
+    frontMatterError = { message: 'front matter: it has no closing line of ---', line, column }
+  } else if (split.kind === 'present') {
+    try {
+      // strict (Lima Core §10), as hadley reads every Lima file of a site (lib/site-config.ts)
+      frontMeta = limaparse(split.document, {
+        strict: true,
+        ...(options.partials === undefined ? {} : { partials: options.partials }),
+      })
+    } catch (e) {
+      // Bun gives every error a line of its own, of the JavaScript that threw it
+      const lima = e instanceof LimaError ? e : undefined
+      const message = e instanceof Error ? e.message : String(e)
+      frontMatterError = {
+        // Lima counts the line in the front matter; `line` places it in the file, and the problem names it
+        message: `front matter: ${lima?.line === undefined ? message : withoutLine(message, lima.line)}`,
+        ...(lima?.line === undefined ? {} : { line: split.documentStartLine + lima.line - 1 }),
+        // a column only says something on its line, and is the same in the file
+        ...(lima?.line === undefined || lima.column === undefined ? {} : { column: lima.column }),
       }
+    }
+  } else if (rawDoc.startsWith('<!---', baseOffset)) {
+    // the form of an HTML comment is gone: the page says so rather than showing its front matter as text
+    frontMatterError = {
+      message: 'front matter: it stands between two lines of ---, not in <!--- … --->',
+      line: 1,
+      column: baseOffset + 1,
     }
   }
 
@@ -89,7 +102,7 @@ export function prepareDocument(rawDoc: string, options: CaseOptions): PreparedD
   const named: Record<string, any> = Object.create(null)
   for (const key of Object.keys(frontMeta)) {
     const composed = key.normalize('NFC')
-    const field = Object.hasOwn(aliases, composed) ? aliases[composed]! : composed
+    const field = fieldOf(key, aliases)
     const first = givenAs.get(field)
     if (first !== undefined) {
       errors.push({
@@ -107,11 +120,6 @@ export function prepareDocument(rawDoc: string, options: CaseOptions): PreparedD
 
   const metadata: Record<string, any> = { ...frontMeta }
 
-  /**
-   * baseOffset = the length of the front matter before the body, so block.start and block.end point into rawDoc
-   * directly (JS string indices in the whole file).
-   */
-  const baseOffset = rawDoc.length - md.length
   return {
     md,
     metadata,

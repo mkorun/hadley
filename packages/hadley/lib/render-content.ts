@@ -3,18 +3,21 @@
  * contents, the character count and a description written from the text.
  */
 import type { SyncTemplate } from '@mkorun/galley'
-import { render, type BlockToken, type Heading, type ParsedDocument } from '../case/index.ts'
+import { render, type Heading, type ParsedDocument } from '../case/index.ts'
 import type { Problem } from './problems.ts'
 import type { Page, Site } from './site.ts'
 
-/** The block editor's hook (addons/editor): the id of the block at a source offset, given the page's blocks. */
+/**
+ * The block editor's hook (addons/editor): the id of the block at a source offset, given the page's document, which
+ * holds its blocks, where its title, subtitle and front matter stand, and what it was read with.
+ */
 export type BlockEditorHook = (
-  blocks: BlockToken[],
+  doc: ParsedDocument,
   filePath: string,
   rawDoc: string,
-  // the page's address, where its title, subtitle and front matter stand, and its title and subtitle, from either;
-  // `undescribed` an article or essay whose front matter gives no description
-  page: { urlPath: string; heads: ParsedDocument['heads']; title?: string; subtitle?: string; undescribed?: true },
+  // the page's address, and its title and subtitle, from the text or the front matter; `undescribed` an article or
+  // essay whose front matter gives no description
+  page: { urlPath: string; title?: string; subtitle?: string; undescribed?: true },
 ) => (start: number) => string | undefined
 
 /**
@@ -71,9 +74,8 @@ export const renderContent = (
       // a page of another repository is edited there, not here (docs/sources.md)
       const getBlockId = page.fromSource
         ? undefined
-        : blockEditorHook?.(page.doc.blocks, page.file, page.source, {
+        : blockEditorHook?.(page.doc, page.file, page.source, {
             urlPath: page.urlPath,
-            heads: page.doc.heads,
             ...(typeof page.metadata.title === 'string' ? { title: page.metadata.title } : {}),
             ...(typeof page.metadata.subtitle === 'string' ? { subtitle: page.metadata.subtitle } : {}),
             // asked before the start of the text stands in for it, below

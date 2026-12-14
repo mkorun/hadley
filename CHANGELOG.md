@@ -12,6 +12,47 @@ All notable changes to `@mkorun/hadley` are documented in this file. The format 
   excessive CPU or memory (GO-2026-7052, GO-2026-7051, GO-2026-7038) or pool an HTTP/2 connection to an HTTPS proxy
   under the target's authority (GO-2026-7049).
 
+### Changed
+
+- hadley uses Lima 2.2.0 and splits a page into its front matter and its text with Lima's `splitFrontMatter`, as
+  Lima's [front matter fences](https://limaformat.dev/docs/front-matter-fences/) specify, instead of by a rule of its
+  own. Some files read differently:
+  - A lone CR ends a line, as LF and CRLF do: a file with such line ends has its front matter read; it was text.
+    After a closing `---` line that a lone CR ends, the text starts with the next character; it started with the CR,
+    which Markanto refuses.
+  - A file that is `---` alone, without a line break, has a front matter that no line closes, which is a problem; it
+    was a horizontal rule.
+  - Only spaces and tabs may follow `---` on its line: after a no-break space, a form feed or other whitespace, the
+    line neither opens nor closes the front matter; it did.
+  - `---` after a Unicode line or paragraph separator (U+2028, U+2029) closes nothing; it closed the front matter in
+    the middle of a value.
+  - Lima reads the front matter as it stands, no longer trimmed. An indented first line and a no-break space after
+    the last value are refused with Lima's message; they were read. Spaces and tabs that end the last line of a `|`
+    block at the end of the front matter stay in its value; they were dropped. A tab on an empty line that ends such a
+    block is refused, as on any empty line of a block; the line was dropped. The line end of the last line counts
+    towards the 65,536 bytes Lima takes of a document: a front matter of exactly that size before it is refused; it
+    was read.
+  - A byte order mark right after the closing `---` line is passed over; it was a character of the text.
+  - An error in the front matter names its line as Lima counts it, also where lines end with a lone CR.
+
+### Fixed
+
+- An error in the front matter shows what Lima quotes of it as it stands: of a line `bad at line 8`, the message lost
+  `at line 8`.
+- A problem of a front matter field names the line of its key as Lima reads it: `og:` was placed on the line of an
+  `og:image:` above it, and a key in quotes had no line, nor had one written under another name that `config.lima`
+  gives its field.
+- The block editor, saving a block's text, takes as blank what Markanto does, a line of nothing but spaces and tabs:
+  it dropped a line of U+FEFF alone, a character of the text, with its line end. A line of other whitespace alone,
+  which Markanto refuses, is refused with its message; it was dropped.
+- The block editor says of a file with a lone carriage return that it holds one; it said that the file mixes LF and
+  CRLF line ends.
+- The block editor reads a page it saves as the build reads it, with the files of `content/meta` and the other names
+  `config.lima` gives a field: it refused every edit of a page whose front matter refers to such a file, as
+  `author: $(persons/ada)` does.
+- `hadley dev` gives a page whose address holds a dot, such as `/notes/2026-12-14-v1.2.0/`, the block editor and the
+  update in place: an address that ends in `/` is a page. It took every address with a dot for a file.
+
 ## [0.10.1] — 2026-12-09
 
 hadley reads front matter and configuration with Lima 2.1. hadley reads them strictly, and strict reading accepts the
