@@ -11,7 +11,7 @@ Code locations name these sources:
 - `cli/…`: the moderation CLI, `packages/hadley/addons/forms/` in this repository.
 - `lib/…`: hadley's own code, `packages/hadley/lib/` in this repository, for what `hadley dev` and a local build do
   with the service.
-- `widget/…`: the browser widget in the theme of teblo.de: `theme/assets/js/comments.ts`, `comments-worker.ts` and
+- `widget/…`: the browser widget in a site's theme: `theme/assets/js/comments.ts`, `comments-worker.ts` and
   `theme/templates/partials/comments-form.sort`.
 
 `tests/contract.test.ts` checks this contract from outside, against the service `FORMS_SERVICE` names, started with

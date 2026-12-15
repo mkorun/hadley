@@ -30,7 +30,7 @@ const write = (path: string, content: string | Buffer = 'x') => {
 
 describe('isSiteName', () => {
   it('accepts one path component and refuses anything that could leave a directory', () => {
-    for (const name of ['teblo.de', 'my-site', 'a_b', 'x1']) assert.equal(isSiteName(name), true, name)
+    for (const name of ['example.org', 'my-site', 'a_b', 'x1']) assert.equal(isSiteName(name), true, name)
     for (const name of ['', '.', '..', '../x', 'a/b', '/abs', '.hidden', 'a\\b'])
       assert.equal(isSiteName(name), false, name)
   })

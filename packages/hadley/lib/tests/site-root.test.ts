@@ -54,7 +54,7 @@ describe('siteRoot', () => {
 
 describe('siteLabel', () => {
   it("names a site by its origin's host and its directory, else by its directory", () => {
-    assert.equal(siteLabel('/s', { site: { origin: 'https://teblo.de' } }), 'teblo.de (/s)')
+    assert.equal(siteLabel('/s', { site: { origin: 'https://example.org' } }), 'example.org (/s)')
     assert.equal(siteLabel('/s', { site: { origin: 'no url' } }), '/s')
     assert.equal(siteLabel('/s', null), '/s')
   })

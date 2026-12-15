@@ -549,7 +549,7 @@ describe('extractXmpText', () => {
     assert.equal(extractXmpText(buf, 'photoshop:Credit'), 'Jane & Doe / Ideogram')
   })
 
-  // 2026-11-04: teblo.de's structured data said "archivist&#39;s", as ExifTool writes an apostrophe in XMP
+  // 2026-11-04: a site's structured data said "archivist&#39;s", as ExifTool writes an apostrophe in XMP
   test('character references decoded, decimal and hexadecimal', () => {
     const buf = xmp(
       "<dc:description><rdf:Alt><rdf:li xml:lang='x-default'>An archivist&#39;s stamp &#x2014; O&#X27;Brien</rdf:li></rdf:Alt></dc:description>",

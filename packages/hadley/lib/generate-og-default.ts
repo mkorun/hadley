@@ -4,7 +4,7 @@
  * Makes a site's og-default.jpg; the build (index.ts) calls generateOgDefault().
  * Layout: the logo, or the site's name where it has none, and the claim (in two lines) large in the centre, the URL
  * small at the bottom right. Straight and plain unless the theme sets `--og-accent` (a line under the claim) or
- * `--og-tilt` (the claim turned by it, the logo by half), as teblo.de does.
+ * `--og-tilt` (the claim turned by it, the logo by half).
  *
  * System requirement: fonts-noto-core (sudo apt install -y fonts-noto-core)
  */

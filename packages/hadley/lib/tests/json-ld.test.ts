@@ -8,7 +8,7 @@ const language = (more: Partial<Language>) => ({ origin: 'https://test.example',
 const action = (html: string) =>
   JSON.parse(html.replace(/^<script[^>]*>|<\/script>$/g, ''))['@graph'][1].potentialAction
 
-// review 2026-10-28 (starter): every site with search sent search engines to teblo.de's /suche/
+// review 2026-10-28 (starter): every site with search sent search engines to one site's /suche/
 describe('the JSON-LD of a home page', () => {
   it('sends a search to the search page of its language, and nowhere without one', () => {
     const search = action(jsonLd(home, language({ search: true, searchPage: '/de/suche/' }), 'de', undefined))

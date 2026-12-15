@@ -64,7 +64,7 @@ describe('the design of og images', () => {
     assert.match(svg, /font-weight="bold"[^>]*>Feder &amp; Katze<\/text>/)
   })
 
-  // they fell back to teblo.de's colours, a guessed logo ratio and an empty claim
+  // they fell back to one site's colours, a guessed logo ratio and an empty claim
   it('stops the build with everything it lacks named, instead of guessing', async () => {
     theme(':root { --og-background: navy; --og-accent: blue; --og-tilt: a bit; }', false)
     await assert.rejects(
@@ -73,16 +73,16 @@ describe('the design of og images', () => {
     )
   })
 
-  // 2026-11-05: the slant and the line under the claim are teblo.de's, and every other site had them too
+  // 2026-11-05: the slant and the line under the claim were one site's, and every other site had them too
   it('sets og-default.jpg straight and plain, unless the theme turns or underlines its claim', async () => {
     theme(':root { --og-background: #102030; }')
     const plain = (await loadOgDesign(dir, on, content, 'de', {}))!
     assert.equal(plain.accent, undefined)
     assert.equal(plain.tilt, 0)
     theme(':root { --og-background: #102030; --og-accent: #00b1ed; --og-tilt: -2deg; }')
-    const teblo = (await loadOgDesign(dir, on, content, 'de', {}))!
-    assert.equal(teblo.accent, '#00b1ed')
-    assert.equal(teblo.tilt, -2)
+    const styled = (await loadOgDesign(dir, on, content, 'de', {}))!
+    assert.equal(styled.accent, '#00b1ed')
+    assert.equal(styled.tilt, -2)
   })
 })
 

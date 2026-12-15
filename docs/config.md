@@ -97,7 +97,7 @@ stops the build with all of them named. The site's logo (`--og-logo` in that sty
 and of an og image without a picture, and shades the title. An opaque picture fills the og image, cut about its middle
 or where the page's `ogPosition` says; a transparent one lies whole on `--og-background`. `og-default.jpg` is set
 straight and plain; a theme that wants its own look sets `--og-accent` (`#rrggbb`), which underlines the claim, or
-`--og-tilt` (an angle like `-2deg`), which turns the claim by it and the logo by half, or both, as teblo.de does. A
+`--og-tilt` (an angle like `-2deg`), which turns the claim by it and the logo by half, or both. A
 cover whose style the theme draws through a colour matrix (themes.md, "Covers") goes through it before it lies on
 `--og-background`, so that its og image shows it as its page does. The title is set in Noto Sans where the system has it
 (`fonts-noto-core` on Debian and Ubuntu). The JSON-LD of an article whose og image is AI-generated describes that image
