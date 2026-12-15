@@ -4,7 +4,11 @@ All notable changes to `@mkorun/hadley` are documented in this file. The format 
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and hadley's versions follow
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.12.0] — 2026-12-15
+
+The block editor checks every change before it saves: a page that builds keeps building, and a page ready to publish
+stays ready. A page that cannot publish yet stays editable and says why. The editor loads during the first dev build
+and stays usable after a failed one.
 
 ### Changed
 
