@@ -1,53 +1,48 @@
 /**
- * A page's Markdown file as the editor reads and writes it: in LF, with the hash of what was read, written back with
- * the line ends it had; and the page before and after a change kept as versions (history.ts).
+ * A page's Markdown file as the editor edits it: its revision, and its text in LF, which is written back with the line
+ * ends the file had.
  */
-import { createHash } from 'node:crypto'
+import { isUtf8 } from 'node:buffer'
 import { readFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
 import { lf } from '../../lib/platform.ts'
-import { siteHistory, type What } from './history.ts'
+import type { Refusal } from './operations.ts'
 
-export function fileHash(content: string): string {
-  return createHash('sha256').update(content).digest('hex')
+/**
+ * The revision of a file: the SHA-256 hash of its bytes. A block's id comes from it (renderer.ts), and
+ * a change is made on one (docs/dev-server.md, "What is saved").
+ */
+export const revisionOf = (raw: string | Buffer): string => createHash('sha256').update(raw).digest('hex')
+
+export const missingFile = (error: unknown): boolean => (error as NodeJS.ErrnoException)?.code === 'ENOENT'
+
+/** Read bytes before decoding. A revision mismatch takes precedence over any problem in the new text. */
+export async function readSource(file: string, revision?: string): Promise<{ raw: string } | Refusal> {
+  const bytes = await readFile(file)
+  if (revision !== undefined && revisionOf(bytes) !== revision) return { refused: 'stale' }
+  if (!isUtf8(bytes)) return { refused: 'invalidUtf8' }
+  return { raw: bytes.toString('utf8') }
 }
 
-/** A file as the editor edits it: its text with LF line ends, and the hash of what was read. */
+/** A file's text as the editor edits it: with LF line ends. */
 export interface Source {
   content: string
-  hash: string
   crlf: boolean // the file has CRLF throughout, and gets it back on writing
 }
-
-/** Line ends the editor does not edit: LF beside CRLF, or a carriage return alone. */
-export type RefusedLineEnds = 'mixed' | 'loneCarriageReturn'
 
 /**
  * The block offsets count one character for a line end (renderer.ts), so the editor edits a file with CRLF line ends
  * in LF and writes it back with CRLF. A file that mixes line ends, or has a carriage return alone, could not be
  * written back as it was: it is refused, by what it has.
  */
-export async function readSource(filePath: string): Promise<Source | 'unreadable' | RefusedLineEnds> {
-  let raw: string
-  try {
-    raw = await readFile(filePath, 'utf-8')
-  } catch {
-    return 'unreadable'
-  }
+export function sourceOf(raw: string): Source | Refusal {
   const content = lf(raw)
   const crlfs = raw.length - content.length
   const lineFeeds = content.split('\n').length - 1
-  if (content.includes('\r')) return 'loneCarriageReturn'
-  if (crlfs > 0 && crlfs !== lineFeeds) return 'mixed'
-  return { content, hash: fileHash(raw), crlf: crlfs > 0 }
+  if (content.includes('\r')) return { refused: 'fileLoneCarriageReturn' }
+  if (crlfs > 0 && crlfs !== lineFeeds) return { refused: 'mixedLineEnds' }
+  return { content, crlf: crlfs > 0 }
 }
 
 /** `text`, edited in LF, with the line ends of the file it came from. */
 export const written = (source: Source, text: string): string => (source.crlf ? text.replace(/\n/g, '\r\n') : text)
-
-/** The page before and after a change of the editor, as versions (history.ts); before only if it was not kept yet. */
-export async function keepVersions(file: string, source: Source, after: string, what: What): Promise<void> {
-  const versions = siteHistory()
-  if (!versions) return
-  await versions.record(file, written(source, source.content), 'outside').catch(() => undefined)
-  await versions.record(file, after, 'editor', { what }).catch(() => undefined)
-}

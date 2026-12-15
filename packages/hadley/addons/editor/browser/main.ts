@@ -28,10 +28,12 @@ document.documentElement.dataset['hadleyLang'] = LANG
 
 const theFrames = frames()
 const theBar = bar({
-  leave() {
-    theField.close()
-    theMenu.close()
-    theVersions.close()
+  leave(finish) {
+    theField.cancel(() => {
+      theMenu.close()
+      theVersions.close()
+      finish()
+    })
   },
   changed: () => theFrames.queue(),
 })
@@ -121,6 +123,7 @@ void theUndo.refresh()
 
 const theHeads = heads({
   edit: (blockId, element, options) => void theField.open(blockId, element, options),
+  place: (warning) => theBar.place(warning),
   badge: (badge) => theFrames.badge(badge),
 })
 void theHeads.refresh().then(() => theFrames.queue())

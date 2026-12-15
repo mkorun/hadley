@@ -8,9 +8,10 @@ export interface BlockMapEntry {
   filePath: string
   start: number // JS string index in the whole file (front matter and H1 included)
   end: number // exclusive: the position after the closing \n
-  fileHashAtRender: string
+  // the revision of the file the block was read from (source.ts): its offsets are that text's, and no other's
+  revision: string
   // what the build read the page with, the site's partials, aliases and defaults (lib/load-site.ts): a change of the
-  // page is read with the same (edits.ts)
+  // page is read with the same (operations.ts)
   options: CaseOptions
   isParagraph?: boolean
   // a page's title, subtitle or front matter: edited as a block, never moved, merged or deleted
@@ -30,9 +31,8 @@ export const headLine = (head: 'title' | 'subtitle', text: string): string | und
   return head === 'title' ? `# ${line}` : `__${line}__`
 }
 
-// The server's map: blockId → source file and offsets. Every build fills it anew (registerPageBlocks drops a file's
-// old entries).
-export const blockIdMap = new Map<string, BlockMapEntry>()
+// The blocks and heads of the HTML the server has written, including the pages written before a build failed.
+export let blockIdMap = new Map<string, BlockMapEntry>()
 
 /** A page's head, by its URL path: the block that edits its title and its subtitle. */
 export interface PageHeads {
@@ -45,4 +45,15 @@ export interface PageHeads {
   // an article or essay without a description: the badge says so (browser/features/front-matter.ts)
   undescribed?: true
 }
-export const pageHeads = new Map<string, PageHeads>()
+export let pageHeads = new Map<string, PageHeads>()
+
+// Addresses served before the first complete build, including those whose page has moved since.
+let rendered: Set<string> | undefined = new Set()
+export const notBuilt = (path: string): boolean => rendered !== undefined && !rendered.has(path)
+
+export function useBlocks(blocks: Map<string, BlockMapEntry>, heads: Map<string, PageHeads>, complete: boolean): void {
+  if (complete) rendered = undefined
+  else if (rendered) for (const path of heads.keys()) rendered.add(path)
+  blockIdMap = blocks
+  pageHeads = heads
+}

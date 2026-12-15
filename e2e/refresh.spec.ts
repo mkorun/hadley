@@ -96,9 +96,51 @@ test('a change from outside waits while a field is open, and comes once it is cl
   await expect(page.getByRole('status').filter({ hasText: 'The page has changed' })).toHaveCount(0)
 })
 
+test('a failed rebuild shows its notice on the 404 page without reloading it', async ({ page, dev }) => {
+  const response = await page.goto(dev.origin + '/nowhere/')
+  expect(response?.status()).toBe(404)
+  await expect(page.locator('#hadley-edit-toggle')).toBeVisible()
+  await mark(page)
+  const before = await readFile(dev.config, 'utf8')
+  await writeFile(dev.config, before.replace(/^ {4}language: \w+\n/m, ''))
+  await expect(page.getByRole('status').filter({ hasText: 'The rebuild failed' })).toBeVisible()
+  expect(await marked(page)).toBe(true)
+})
+
+test('a 404 page reloads after a successful build and shows the page now written at its address', async ({
+  page,
+  dev,
+}) => {
+  const response = await page.goto(dev.origin + '/arriving/')
+  expect(response?.status()).toBe(404)
+  await expect(page.locator('#hadley-edit-toggle')).toBeVisible()
+  // a change of Markdown only, which the open pages take in place: the 404 page has no blocks to take it in
+  const original = await readFile(dev.source, 'utf8')
+  await writeFile(dev.source, original.replace('title: Panel', 'title: Panel\nurlPath: /arriving/'))
+  await expect(block(page, 'Second block.')).toBeVisible({ timeout: 15_000 })
+})
+
+test('releasing a held refresh keeps the failure notice until the next successful build', async ({ page, dev }) => {
+  const field = await openBlock(page, dev.origin)
+  const original = await readFile(dev.source, 'utf8')
+  const broken = original.replace('Second block.', 'Changed before the feed failed.\uFFFE')
+  const failed = page.getByRole('status').filter({ hasText: 'The rebuild failed' })
+  await dev.rebuild(() => writeFile(dev.source, broken), 'XML cannot hold the character U+FFFE')
+  await expect(failed).toBeVisible()
+  await expect(field).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(block(page, 'Changed before the feed failed.')).toBeVisible()
+  await expect(failed).toBeVisible()
+  await dev.rebuild(() => writeFile(dev.source, original))
+  await expect(block(page, 'Second block.')).toBeVisible()
+  await expect(failed).toHaveCount(0)
+})
+
 test('a rebuild that fails frees the editor and says so; the page stays as it was', async ({ page, dev }) => {
   const field = await openBlock(page, dev.origin)
   await mark(page)
+  const id = await block(page, 'First words').getAttribute('data-hadley-id')
+  const original = await readFile(dev.source, 'utf8')
   // hadley forgives much; a config without the pages' language it does not (lib/site-config.ts)
   const before = await readFile(dev.config, 'utf8')
   const failed = page.getByRole('status').filter({ hasText: 'The rebuild failed, see the terminal' })
@@ -107,14 +149,20 @@ test('a rebuild that fails frees the editor and says so; the page stays as it wa
     await expect(failed).toBeVisible({ timeout: 15_000 })
     // a save now: written, its rebuild fails too, and the editor does not wait for it
     await field.fill('First words, saved while the build fails.')
+    const undo = page.getByRole('button', { name: 'Undo', exact: true })
     await page.keyboard.press('Control+s')
-    await expect.poll(() => readFile(dev.source, 'utf8')).toContain('saved while the build fails')
-    // the rebuild after it fails in well under a second; a waiting editor would stay locked for 15 s
-    await page.waitForTimeout(1500)
+    await expect(undo).toBeEnabled()
+    expect(await readFile(dev.source, 'utf8')).toContain('saved while the build fails')
     await expect(failed).toBeVisible()
     await expect(page.getByRole('button', { name: 'Toggle edit mode', exact: true })).toBeEnabled()
     await expect(block(page, 'First words')).not.toHaveClass(/hadley-pending/)
     expect(await marked(page)).toBe(true)
+    const oldBlock = () => page.request.get(dev.origin + '/__hadley/block/' + id + '?path=/panel/')
+    expect((await oldBlock()).status()).toBe(409)
+    await undo.click()
+    await expect(page.getByRole('button', { name: 'Redo', exact: true })).toBeEnabled()
+    expect(await readFile(dev.source, 'utf8')).toBe(original)
+    expect((await oldBlock()).status()).toBe(200)
   } finally {
     await writeFile(dev.config, before)
   }
@@ -218,4 +266,40 @@ test('a field opened while the page is fetched holds the change too', async ({ p
   await expect(block(page, 'Second block')).toHaveText(/^Second block\.$/)
   await page.keyboard.press('Escape')
   await expect(block(page, 'Second block')).toContainText('Second block, from outside.')
+})
+
+test('a saved edit that stops the feed leaves its written HTML editable and undo available', async ({ page, dev }) => {
+  // The initial history reply arrives after the failed build has already offered undo for the edit.
+  const first = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  await page.route(
+    '**/__hadley/history/steps*',
+    async (route) => {
+      const response = await route.fetch()
+      first.resolve()
+      await release.promise
+      await route.fulfill({ response })
+    },
+    { times: 1 },
+  )
+  const field = await openBlock(page, dev.origin)
+  const original = await readFile(dev.source, 'utf8')
+  const text = 'Saved before the feed failed.\uFFFE'
+  await first.promise
+  await field.fill(text)
+  await expect(field).toHaveValue(text)
+  await dev.rebuild(() => page.keyboard.press('Control+s'), 'XML cannot hold the character U+FFFE')
+  expect(await readFile(dev.source, 'utf8')).toContain(text)
+  const undo = page.getByRole('button', { name: 'Undo', exact: true })
+  await expect(undo).toHaveAttribute('title', /^Undo \(Ctrl\+Z\)/)
+
+  await block(page, 'Saved before the feed failed.').click({ button: 'right' })
+  await expect(field).toHaveValue(text)
+  await page.keyboard.press('Escape')
+  const previous = page.waitForResponse('**/__hadley/history/steps*')
+  release.resolve()
+  await (await previous).finished()
+  await expect(undo).toBeEnabled()
+  await dev.rebuild(() => undo.click())
+  expect(await readFile(dev.source, 'utf8')).toBe(original)
 })

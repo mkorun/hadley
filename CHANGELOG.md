@@ -4,6 +4,32 @@ All notable changes to `@mkorun/hadley` are documented in this file. The format 
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and hadley's versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- The block editor checks every change, including undo, redo and restore, on two levels. “Builds” checks that the
+  reader accepts the page's file, the theme has its template and its address is free. “Publishes” also checks its
+  front matter and text, with drafts judged as published. The editor refuses a regression on either level. Other
+  build failures are reported by the dev server. The check uses the latest build that reached rendering and the
+  addresses claimed by the editor since then.
+- A page that cannot publish yet stays editable. Its front matter badge shows the reasons, or the bottom-right
+  control where the theme has no marked title or the page has no front matter.
+- The editor loads during the first dev build, and its requests for a page wait for that build. A page no build has
+  written yet can be edited once a build succeeds.
+- After a failed build, the editor stays usable and undo takes a change back. A saved page the build did not rewrite
+  can be edited again after undo or after a build that writes it.
+- Saves rename a replacement over the page, requiring directory write permission. Other hard links keep the old bytes.
+- New block writes the text below its neighbour. Markanto can read it as part of that block, including another item
+  in a list. U+FEFF alone makes a paragraph. New block input that yields no content stays in the field.
+
+### Fixed
+
+- A field on an unchanged page can still be saved after a rebuild. A reload waits for an open field, and leaving edit
+  mode or unloading the page asks before discarding unsaved text.
+- The editor checks the file's byte revision before replacing it and refuses to edit invalid UTF-8. A write keeps
+  recoverable versions, and a failed change preserves redo.
+
 ## [0.11.0] — 2026-12-14
 
 hadley splits a page into its front matter and its text with Lima 2.2, as Lima's front matter fences specify. Pages

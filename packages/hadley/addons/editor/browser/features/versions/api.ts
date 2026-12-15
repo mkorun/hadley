@@ -1,7 +1,7 @@
 // The routes of the time machine (addons/editor/history-routes.ts), as the versions card asks them: each answer is
 // what it holds, or the message to show.
 import type { Change } from '../../core/changes.ts'
-import { answer, post, serverError } from '../../core/request.ts'
+import { answer, change, post, serverError } from '../../core/request.ts'
 import { T, withLang } from '../../core/texts.ts'
 
 export interface Version extends Change {
@@ -9,7 +9,8 @@ export interface Version extends Change {
   name?: string
 }
 
-export type Answer<T> = { ok: true; value: T } | { ok: false; error: string; status?: number }
+/** `stale`: the page changed since the card showed it (core/request.ts). */
+export type Answer<T> = { ok: true; value: T } | { ok: false; error: string; stale?: boolean }
 
 async function asked<T>(request: Promise<Response>, read: (data: Record<string, unknown>) => T): Promise<Answer<T>> {
   let res: Response
@@ -19,19 +20,18 @@ async function asked<T>(request: Promise<Response>, read: (data: Record<string, 
     return { ok: false, error: T.connectionFailedDev }
   }
   const data = await answer(res)
-  return res.ok ? { ok: true, value: read(data) } : { ok: false, error: serverError(data), status: res.status }
+  return res.ok ? { ok: true, value: read(data) } : { ok: false, error: serverError(data) }
 }
 
 const query = (path: string, more = ''): string => `?path=${encodeURIComponent(path)}${more}`
 const get = (url: string): Promise<Response> => fetch(withLang(url), { cache: 'no-store' })
 
-/** The page's versions, newest first, and the hash of its file as it is. */
-/** The page's versions, newest first, the hash of its file as it is, and the version it stands at (undo, redo). */
+/** The page's versions, newest first, the revision of its file as it is, and the version it stands at (undo, redo). */
 export const listVersions = (
   path: string,
-): Promise<Answer<{ current: string; at: number | undefined; undone: Set<number>; versions: Version[] }>> =>
+): Promise<Answer<{ revision: string; at: number | undefined; undone: Set<number>; versions: Version[] }>> =>
   asked(get(`/__hadley/history${query(path)}`), (data) => ({
-    current: typeof data['current'] === 'string' ? data['current'] : '',
+    revision: typeof data['revision'] === 'string' ? data['revision'] : '',
     at: typeof data['at'] === 'number' ? data['at'] : undefined,
     undone: new Set(Array.isArray(data['undone']) ? (data['undone'] as number[]) : []),
     versions: Array.isArray(data['versions']) ? (data['versions'] as Version[]) : [],
@@ -43,9 +43,15 @@ export async function versionText(path: string, hash: string): Promise<string | 
   return got.ok && typeof got.value === 'string' ? got.value : undefined
 }
 
-/** Brings `version` back, only onto the page of `current` (else status 409). */
-export const restoreVersion = (path: string, version: Version, current: string): Promise<Answer<true>> =>
-  asked(post('/__hadley/history/restore', { path, hash: version.hash, at: version.at, current }), () => true as const)
+/** Brings `version` back, only onto the page of `revision` (else it is stale); a change of the page as any. */
+export async function restoreVersion(path: string, version: Version, revision: string): Promise<Answer<true>> {
+  try {
+    const restored = await change('/__hadley/history/restore', { path, hash: version.hash, at: version.at, revision })
+    return restored.ok ? { ok: true, value: true } : { ok: false, error: restored.error, stale: restored.stale }
+  } catch {
+    return { ok: false, error: T.connectionFailedDev }
+  }
+}
 
 /** Keeps `version` under `name`, or takes its name with ''. */
 export const keepVersion = (path: string, version: Version, name: string): Promise<Answer<true>> =>

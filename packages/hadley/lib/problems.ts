@@ -29,14 +29,21 @@ export interface Problem {
 const shown = (problem: Problem) =>
   `${problem.page.file}${problem.line === undefined ? '' : `:${problem.line}`}: ${problem.message}`
 
-/** The warnings of a step's problems; throws, for a publish build, with every fault among them. */
-export function settle(problems: readonly Problem[], isPublish: boolean): string[] {
-  const told = problems.filter((problem) => {
+/** What a build says of `problems`: all of a page it would publish, of a draft or seed what the table above names. */
+const told = (problems: readonly Problem[], isPublish: boolean): Problem[] =>
+  problems.filter((problem) => {
     if (problem.whileWriting) return !isPublish
     const unfinished = problem.page.state === 'draft' || problem.page.state === 'seed'
     return !unfinished || (!isPublish && problem.parse === true)
   })
-  const faults = isPublish ? told.filter((problem) => !problem.hint) : []
-  if (faults.length > 0) throw new Error(`cannot publish:\n${faults.map(shown).join('\n')}`)
-  return told.map(shown)
+
+/** The problems that stop a publish build: every fault of a page it would publish. */
+export const faults = (problems: readonly Problem[]): Problem[] =>
+  told(problems, true).filter((problem) => !problem.hint)
+
+/** The warnings of a step's problems; throws, for a publish build, with every fault among them. */
+export function settle(problems: readonly Problem[], isPublish: boolean): string[] {
+  const stopping = isPublish ? faults(problems) : []
+  if (stopping.length > 0) throw new Error(`cannot publish:\n${stopping.map(shown).join('\n')}`)
+  return told(problems, isPublish).map(shown)
 }

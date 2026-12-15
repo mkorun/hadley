@@ -80,7 +80,10 @@ test('a block is deleted at once, and the note above the pill brings it back', a
   await expect(block(page, 'Second block')).toBeVisible()
 })
 
-test('an edit that would swallow the next block is refused, says why and keeps the field', async ({ page, dev }) => {
+test('an edit that would keep the page from publishing is refused, says why and keeps the field', async ({
+  page,
+  dev,
+}) => {
   const before = await source(dev)
   const messages = dialogs(page)
   const field = await openBlock(page, dev.origin)
@@ -88,7 +91,10 @@ test('an edit that would swallow the next block is refused, says why and keeps t
   await field.fill('```\nFirst words in a fence.')
   await page.getByRole('button', { name: 'Save', exact: true }).click()
   await expect.poll(() => messages.length).toBe(1)
-  expect(messages[0]).toMatch(/outside the edited block|Parse error/)
+  // the rule's message, then what the build says of the page (docs/dev-server.md, "What is saved")
+  expect(messages[0]).toBe(
+    'Not saved: the page could be published before this change, and could not after it, because:\nunclosed code fence',
+  )
   await expect(field).toBeVisible()
   expect(await source(dev)).toBe(before)
 })

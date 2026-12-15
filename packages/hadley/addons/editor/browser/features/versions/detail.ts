@@ -15,8 +15,8 @@ const CONTEXT = 3
 
 export interface Context {
   path: string
-  /** the hash of the page's file as it is */
-  current: string
+  /** the revision of the page's file as it is, which is the hash of its version too */
+  revision: string
   isCurrent: boolean
   /** not the version the page stands at, which stays */
   deletable: boolean
@@ -49,7 +49,7 @@ export async function fill(detail: HTMLElement, version: Version, context: Conte
   }
   const [then, now] = await Promise.all([
     versionText(context.path, version.hash),
-    versionText(context.path, context.current),
+    versionText(context.path, context.revision),
   ])
   if (detail.dataset['turn'] !== turn || detail.hidden) return
   if (then === undefined || now === undefined) return context.reload({ message: T.changed })
@@ -156,10 +156,10 @@ async function restoreTo(version: Version, restore: HTMLButtonElement, context: 
   if (state.block) return context.say(T.closeFieldFirst)
   restore.disabled = true
   state.locked = true
-  const done = await restoreVersion(context.path, version, context.current)
+  const done = await restoreVersion(context.path, version, context.revision)
   if (done.ok) return context.lock() // the page reloads once the dev server has built it anew, as after any change
   state.locked = false
   restore.disabled = false
-  if (done.status === 409) return context.reload({ message: T.changed })
+  if (done.stale) return context.reload({ message: T.changed })
   context.say(done.error)
 }

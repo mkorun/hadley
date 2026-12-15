@@ -1,4 +1,5 @@
-// The page's head: its title and subtitle, edited where the theme shows them.
+// The page's head: its title and subtitle, edited where the theme shows them, and the front matter's badge, which says
+// what the page lacks: a description, or what keeps it from publishing (docs/dev-server.md, "What is saved").
 //
 // hadley takes the title and subtitle out of the text, and the theme shows them where it likes; in a dev build it marks
 // them, data-hadley-head="title" and "subtitle" (docs/themes.md). The dev server names the block that edits each, its
@@ -26,22 +27,34 @@ export interface Heads {
 export function heads(on: {
   edit(blockId: string, el: HTMLElement, options?: OpenOptions): void
   badge(badge: HTMLElement): void
+  place(warning: HTMLElement): void
 }): Heads {
   const ids: { title?: string; subtitle?: string; frontMatter?: string } = {}
   // an element is bound once; one the page brought anew (../refresh/) is bound at the next refresh
   const bound = new WeakSet<Element>()
   let badge: HTMLButtonElement | undefined
+  let generation = 0
+  const warning = el('p', 'hadley-bar-note hadley-publish-warning')
+  warning.setAttribute('role', 'status')
+  warning.hidden = true
+  on.place(warning)
+  // what the badge says of the page, as the dev server said it last
+  let undescribed = false
   const free = () => isEditMode() && !state.block && !state.locked
 
   async function refresh(): Promise<void> {
-    let heads: { title?: Head; subtitle?: Head; frontMatter?: Head; undescribed?: unknown } | undefined
+    type Said = { title?: Head; subtitle?: Head; frontMatter?: Head; undescribed?: unknown; unpublishable?: unknown }
+    const mine = ++generation
+    const path = location.pathname
+    let heads: Said | undefined
     try {
-      const res = await fetch(withLang(`/__hadley/heads?path=${encodeURIComponent(location.pathname)}`))
+      const res = await fetch(withLang(`/__hadley/heads?path=${encodeURIComponent(path)}`))
       if (!res.ok) return
       heads = (await res.json()) as typeof heads
     } catch {
       return
     }
+    if (mine !== generation || path !== location.pathname) return
     for (const which of ['title', 'subtitle'] as const) {
       const head = heads?.[which]
       const id = head?.id
@@ -77,22 +90,47 @@ export function heads(on: {
     const frontMatterId = heads?.frontMatter?.id
     if (typeof frontMatterId === 'string') ids.frontMatter = frontMatterId
     else delete ids.frontMatter
-    if (!badge && ids.frontMatter !== undefined && document.querySelector(HEAD.title)) badge = makeBadge()
+    if (ids.frontMatter !== undefined && document.querySelector(HEAD.title)) badge ??= makeBadge()
+    else {
+      badge?.remove()
+      badge = undefined
+    }
     // an article without a description: a dot on the badge, and its name says why (Michael, 2026-11-09); gone once one
     // is saved, as the page comes back in place
-    if (badge) describe(badge, heads?.undescribed === true)
+    undescribed = heads?.undescribed === true
+    describe(reasons(heads?.unpublishable))
   }
 
-  function describe(own: HTMLButtonElement, undescribed: boolean): void {
+  const reasons = (said: unknown): string[] =>
+    Array.isArray(said) ? said.filter((reason): reason is string => typeof reason === 'string') : []
+
+  /** What the badge says: that the page cannot publish yet, in words and with the reasons, and the dot. */
+  function describe(unpublishable: string[]): void {
+    const cannot = unpublishable.length > 0
+    warning.hidden = !!badge || !cannot
+    warning.textContent = warning.hidden ? '' : T.cannotPublishYet
+    warning.title = cannot ? T.cannotPublish(unpublishable) : ''
+    if (!badge) return
     // its name stays; the title, beside a name of its own, is what a screen reader says after it
-    own.setAttribute('aria-label', T.frontMatter)
-    own.title = undescribed ? T.noDescription : T.frontMatter
-    own.querySelector('.hadley-badge-dot')?.remove()
+    badge.setAttribute('aria-label', T.frontMatter)
+    const notes = [...(cannot ? [T.cannotPublish(unpublishable)] : []), ...(undescribed ? [T.noDescription] : [])]
+    badge.title = notes.join('\n\n') || T.frontMatter
+    badge.querySelector('.hadley-badge-warning')?.remove()
+    badge.querySelector('.hadley-badge-dot')?.remove()
+    if (cannot) badge.append(Object.assign(el('span', 'hadley-badge-warning'), { textContent: T.cannotPublishYet }))
     if (!undescribed) return
     const dot = el('span', 'hadley-badge-dot')
     dot.setAttribute('aria-hidden', 'true')
-    own.append(dot)
+    badge.append(dot)
   }
+
+  // a change that was written says what still keeps the page from publishing (core/request.ts): the badge says it at
+  // once, and still where the rebuild that follows fails and brings no page to ask the dev server about
+  document.addEventListener('hadley:swapping', () => ++generation)
+  document.addEventListener('hadley:written', (event) => {
+    ++generation
+    describe(reasons((event as CustomEvent<{ unpublishable?: unknown }>).detail?.unpublishable))
+  })
 
   function makeBadge(): HTMLButtonElement {
     const made = el('button', 'hadley-front-matter-badge')

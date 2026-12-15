@@ -1,10 +1,10 @@
-import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { isAbsolute, relative, resolve } from 'node:path'
 import type { Plugin } from 'vite'
 import { blockIdMap } from '../editor/blocks.ts'
 import { readBody } from '../editor/http.ts'
+import { revisionOf } from '../editor/source.ts'
 import { lf, slashed } from '../../lib/platform.ts'
 import { certificateFingerprint, createRendezvous, rendezvousDirectory } from './rendezvous.ts'
 import { browserKey, isKey } from './browser-key.ts'
@@ -266,7 +266,7 @@ export function chatPlugin(options: {
         const file = slashed(relative(root, entry.filePath))
         if (isAbsolute(file) || file.split('/').includes('..')) throw new Error('chat: block is outside the site')
         const raw = await readFile(entry.filePath, 'utf8')
-        if (createHash('sha256').update(raw).digest('hex') !== entry.fileHashAtRender)
+        if (revisionOf(raw) !== entry.revision)
           return send(res, 409, { error: 'chat: block source changed since the build; reload first' })
         const source = lf(raw)
         const first = source.slice(0, entry.start).split('\n').length

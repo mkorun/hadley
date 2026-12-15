@@ -15,6 +15,8 @@ import type { Problem } from './problems.ts'
 import { renderOptions } from './render-content.ts'
 import type { Page, Site } from './site.ts'
 
+export const htmlPath = (page: Pick<Page, 'urlPath'>): string => page.urlPath.slice(1) + 'index.html'
+
 /** The owner of a page's HTML in the output plan; its files are `<owner>: <what>`. */
 export const pageOwner = (page: Page) => `page ${page.language}/${page.id}`
 

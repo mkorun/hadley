@@ -186,11 +186,22 @@ body.hadley-edit-mode .hadley-front-matter-badge.hadley-block-active {
   background: var(--he-warn);
 }
 
+/* a page that cannot publish yet says so in words, in the warning colour, on a narrow title too (heads.ts) */
+.hadley-front-matter-badge .hadley-badge-warning,
+.hadley-front-matter-badge.is-compact .hadley-badge-warning {
+  display: inline;
+  color: var(--he-warn);
+}
+
 /* while its field is open the badge says so in the accent and takes no pointer: a click would do nothing */
 body.hadley-edit-mode .hadley-front-matter-badge.is-open {
   color: var(--he-on-accent);
   background: var(--he-accent);
   pointer-events: none;
+}
+
+.hadley-front-matter-badge.is-open .hadley-badge-warning {
+  color: inherit;
 }
 
 body.hadley-edit-mode .hadley-front-matter-badge.is-compact {

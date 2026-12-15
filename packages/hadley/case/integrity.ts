@@ -8,11 +8,10 @@
 // content while producing zero diagnostics, because the result is still a
 // fully valid document, just not the one the edit intended.
 //
-// Runs whether or not the document is fully valid: a pre-existing,
-// unrelated error elsewhere doesn't stop this check, since addons/editor's
-// save gate now only rejects on errors that overlap the edited block itself
-// (plugin.ts) — this is what still has to catch a block silently drifting
-// while ordinary diagnostics stay quiet.
+// Runs whether or not the document is fully valid: a pre-existing error
+// doesn't stop this check, since addons/editor saves an edit of a page that
+// could not publish before it either (rule.ts) — this is what still has to
+// catch a block silently drifting while ordinary diagnostics stay quiet.
 
 import { parse as parseMarkanto, semanticDocumentEquals } from '@markantolang/parser'
 import type { Document, DocumentBlock, ErrorBlock, FootnoteDefinition } from '@markantolang/parser'
@@ -85,10 +84,9 @@ function blocksEqual(a: Node, b: Node): boolean {
 /**
  * `oldRawDoc`/`newRawDoc` are the full file contents before/after the patch;
  * `edit` is the edited block's range in `oldRawDoc` (`BlockMapEntry.start`/
- * `.end` in `addons/editor/plugin.ts`). Call once the diagnostics gate has
- * accepted `newRawDoc` for the block actually being edited (plugin.ts:
- * no `local` error) — `newRawDoc` may still contain a pre-existing,
- * unrelated error elsewhere, which this handles via `RecoveryDocument`.
+ * `.end` in `addons/editor/blocks.ts`). The editor calls it for an edit its
+ * rule lets through (addons/editor/operations.ts) — `newRawDoc` may still
+ * contain a pre-existing error, which this handles via `RecoveryDocument`.
  */
 export function checkOnlyEditedBlockChanged(
   oldRawDoc: string,

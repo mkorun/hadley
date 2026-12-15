@@ -61,7 +61,7 @@ it('resolves blocks on the server, refuses stale sources and browser-supplied pa
       filePath: file,
       start: 8,
       end: 18,
-      fileHashAtRender: createHash('sha256').update(source).digest('hex'),
+      revision: createHash('sha256').update(source).digest('hex'),
       options: {},
     })
     const response = await post(dev.origin, '/__hadley/chat', { text: 'Explain', page: '/page/', block: 'block' })
@@ -202,7 +202,7 @@ it('accepts delivery and one proposal only for an action from this dev server', 
       filePath: file,
       start: 0,
       end: source.length,
-      fileHashAtRender: createHash('sha256').update(source).digest('hex'),
+      revision: createHash('sha256').update(source).digest('hex'),
       options: {},
     })
     const response = await post(dev.origin, '/__hadley/chat', {

@@ -7,13 +7,11 @@ export const state: {
   /** the open field's .hadley-editor */
   wrapper: HTMLElement | null
   textarea: HTMLTextAreaElement | null
-  /** a new block below: the text of the block it follows, saved with it (field.ts, open's `after`) */
-  after: string | null
   /** ADR-14: after a change of the editor's, until the page is up to date (features/updating.ts) */
   locked: boolean
   /** the open field is being saved: it stays, locked, until the page shows its block anew (features/field.ts) */
   saving: boolean
-} = { block: null, wrapper: null, textarea: null, after: null, locked: false, saving: false }
+} = { block: null, wrapper: null, textarea: null, locked: false, saving: false }
 
 export const isEditMode = (): boolean => document.body.classList.contains('hadley-edit-mode')
 

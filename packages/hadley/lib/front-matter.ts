@@ -6,6 +6,9 @@
 import type { Metadata } from './site.ts'
 import type { FieldSchema } from './site-config.ts'
 
+/** A page field that stops the reader, even in a dev build. Other reader failures belong to the check itself. */
+export class PageInputError extends Error {}
+
 export const STATES = ['draft', 'seed', 'published', 'archived']
 export const KNOWN_TYPES = new Set(['article', 'essay', 'note', 'page'])
 // where the og image cuts an opaque picture that does not fit it: about its middle, or keeping that edge
@@ -110,7 +113,7 @@ export function readFrontMatter(
     const value = fields[field]
     delete fields[field]
     if (value === undefined || value === null) return undefined
-    if (typeof value !== 'string') throw new Error(`${file}: the front matter field ${field} is not a text`)
+    if (typeof value !== 'string') throw new PageInputError(`${file}: the front matter field ${field} is not a text`)
     return value
   }
   const template = placement('template')

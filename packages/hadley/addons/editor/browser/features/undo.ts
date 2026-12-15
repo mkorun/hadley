@@ -6,7 +6,7 @@
 import { described, WHAT, type Change } from '../core/changes.ts'
 import { el } from '../core/dom.ts'
 import { icon } from '../core/icons.ts'
-import { answer, post, serverError } from '../core/request.ts'
+import { answer, change, type Written } from '../core/request.ts'
 import { isEditMode, state } from '../core/state.ts'
 import { T, withLang } from '../core/texts.ts'
 import { time } from '../core/when.ts'
@@ -41,7 +41,9 @@ export function undo(on: {
     return node
   }
   const buttons = { undo: button('undo'), redo: button('redo') }
-  let current = ''
+  let generation = 0
+  // the revision of the page's file the buttons were shown for: a step goes onto that page only
+  let revision = ''
   let offered: NonNullable<Change['what']> | undefined
   let offerTimer: ReturnType<typeof setTimeout> | undefined
 
@@ -56,6 +58,7 @@ export function undo(on: {
   }
 
   async function refresh(): Promise<void> {
+    const mine = ++generation
     let data: Record<string, unknown> = {}
     try {
       const res = await fetch(withLang(`/__hadley/history/steps?path=${encodeURIComponent(path)}`), {
@@ -65,7 +68,8 @@ export function undo(on: {
     } catch {
       // without an answer both stay off
     }
-    current = typeof data['current'] === 'string' ? data['current'] : ''
+    if (mine !== generation) return
+    revision = typeof data['revision'] === 'string' ? data['revision'] : ''
     show('undo', data['undo'] as Change | undefined)
     show('redo', data['redo'] as Change | undefined)
     if (!offered) return
@@ -78,23 +82,22 @@ export function undo(on: {
   }
 
   async function go(way: Way): Promise<void> {
-    if (!isEditMode() || state.block || state.locked || buttons[way].disabled || !current) return
+    if (!isEditMode() || state.block || state.locked || buttons[way].disabled || !revision) return
     clearTimeout(offerTimer)
     on.note(null)
     // held from the question on: a field opened before the answer would be lost to the reload (review 2026-11-09)
     state.locked = true
-    let res: Response
+    let stepped: Written
     try {
-      res = await post('/__hadley/history/step', { path, way, current })
+      stepped = await change('/__hadley/history/step', { path, way, revision })
     } catch {
       state.locked = false
       return on.note(T.connectionFailedDev)
     }
-    if (res.ok) return on.wait()
+    if (stepped.ok) return on.wait()
     state.locked = false
-    // the page changed since the buttons were shown: they are shown anew
-    if (res.status === 409) on.note(T.pageChanged)
-    else on.note(serverError(await answer(res)))
+    // the page changed since the buttons were shown: they are shown anew. A step the rule refuses says why
+    on.note(stepped.stale ? T.pageChanged : stepped.error)
     await refresh()
   }
 

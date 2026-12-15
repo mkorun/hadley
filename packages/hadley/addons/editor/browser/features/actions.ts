@@ -4,10 +4,11 @@
 // a reload took them once, the blocks that stay now keep their elements (Michael, 2026-11-09); they go too when the
 // server refuses. A deletion asks nothing: undo takes it back (undo.ts).
 // Each action handles every failure itself, the request and everything before it.
-import { answer, post, serverError } from '../core/request.ts'
+import { change, readBlock } from '../core/request.ts'
 import { state, clearHash, failAction } from '../core/state.ts'
 import type { Change } from '../core/changes.ts'
 import { T } from '../core/texts.ts'
+import { reload } from '../refresh/reload.ts'
 import type { Direction } from './menu.ts'
 
 export interface Actions {
@@ -154,12 +155,18 @@ function settle(): void {
 
 /** The actions; `closeMenu` before each, `lock` once the server took it, with what it was. */
 export function actions(on: { closeMenu(): void; lock(what: NonNullable<Change['what']>): void }): Actions {
-  /** Animate, then send. */
-  const change = async (
+  /** The page changed since it was shown: it is loaded anew, as the file is. */
+  const stale = () => {
+    alert(T.staleReload)
+    reload()
+  }
+
+  /** Animate, then send: the change of the block, made on the revision of its file the block is of. */
+  const act = async (
     what: 'move' | 'merge' | 'delete',
     blockEl: HTMLElement,
     path: string,
-    body: (blockId: string) => unknown,
+    more: object,
     animate: () => Promise<void>,
     failed: (status: number, msg: string) => string,
   ) => {
@@ -173,26 +180,22 @@ export function actions(on: { closeMenu(): void; lock(what: NonNullable<Change['
     } catch (error) {
       // The page may show a half-animated state; reloading shows the file as it is.
       failAction(error)
-      location.reload()
+      reload()
       return
     }
 
     try {
-      const res = await post(path, body(blockId))
-
-      if (res.ok) {
-        on.lock(what)
-        return
+      const block = await readBlock(blockId)
+      if ('stale' in block) return stale()
+      if ('failed' in block) {
+        settle()
+        return alert(failed(block.failed, block.error))
       }
-
-      const data = await answer(res)
-      if (res.status === 409) {
-        alert(T.fileChangedReload)
-        location.reload()
-        return
-      }
+      const done = await change(path, { blockId, revision: block.revision, ...more })
+      if (done.ok) return on.lock(what)
+      if (done.stale) return stale()
       settle()
-      alert(failed(res.status, serverError(data)))
+      alert(failed(done.status, done.error))
     } catch {
       settle()
       alert(T.connectionFailed)
@@ -202,11 +205,11 @@ export function actions(on: { closeMenu(): void; lock(what: NonNullable<Change['
   return {
     settle,
     merge: (blockEl, direction) =>
-      change(
+      act(
         'merge',
         blockEl,
         '/__hadley/merge',
-        (blockId) => ({ blockId, direction }),
+        { direction },
         async () => {
           clearHash()
           await animateBlockMerge(blockEl, direction)
@@ -214,11 +217,11 @@ export function actions(on: { closeMenu(): void; lock(what: NonNullable<Change['
         T.mergeError,
       ),
     move: (blockEl, direction) =>
-      change(
+      act(
         'move',
         blockEl,
         '/__hadley/move',
-        (blockId) => ({ blockId, direction }),
+        { direction },
         async () => {
           clearHash()
           await animateBlockSwap(blockEl, direction)
@@ -226,11 +229,11 @@ export function actions(on: { closeMenu(): void; lock(what: NonNullable<Change['
         T.moveError,
       ),
     remove: (blockEl) =>
-      change(
+      act(
         'delete',
         blockEl,
         '/__hadley/delete',
-        (blockId) => ({ blockId }),
+        {},
         async () => {
           clearHash()
           await animateBlockDelete(blockEl)

@@ -59,21 +59,62 @@ it in at the caret. The file is saved as it is; one that says where it was taken
 without that (content.md, "Pictures"). A page that is one `.md` file has no bundle, and so no files. A right click or a
 double click on the page's title or subtitle, where the theme marks it (themes.md, "Editor"), edits its text, while its
 `#` or `__` stays as it is, or the front matter where that gives it; they are never moved, merged or deleted. In edit
-mode a badge above the title opens the page's front matter, which Lima must read when it is saved; its lines are
-striped, its keys and comments marked where Lima finds them, and a line Lima refuses is marked as it is typed, with
-Lima's message below. On an article or essay without a description, a dot on the badge says so: the first words of its
-text stand in for it in link previews and feeds. Each change is saved to the page's Markdown file, and the page is
-brought up to date in place; a file that changed since the page was built is not edited, the page reloads first. The
-editor is the author's tool, not part of the page: it speaks the first of the browser's languages it knows (German,
-English), else English; its control at the bottom right shows the language it speaks, and its menu keeps another for the
-site. Out of edit mode the control steps back, until the pointer or the keyboard comes to it. Where hadley's own code
-changed since the dev server started, a warning above the control asks to restart it, and the terminal says so once.
-`hadley deploy` serves no editor.
+mode a badge above the title opens the page's front matter; its lines are striped, its keys and comments marked where
+Lima finds them, and a line Lima refuses is marked as it is typed, with Lima's message below. On an article or essay
+without a description, a dot on the badge says so: the first words of its text stand in for it in link previews and
+feeds. Each change is saved to the page's Markdown file (below, "What is saved"), and the page is brought up to date in
+place. The editor is the author's tool, not part of the page: it speaks the first of the browser's languages it knows
+(German, English), else English; its control at the bottom right shows the language it speaks, and its menu keeps
+another for the site. Out of edit mode the control steps back, until the pointer or the keyboard comes to it. Where
+hadley's own code changed since the dev server started, a warning above the control asks to restart it, and the terminal
+says so once. `hadley deploy` serves no editor.
 
 The field checks spelling with the browser's own dictionary, in the language of the page (its `lang`). Where the browser
 has no dictionary for that language, it checks with another one, and nearly every word is underlined. Firefox adds one
 as an add-on (right click in the field, Languages, Add Dictionaries; a language pack alone translates only Firefox
 itself); Chrome and Edge in their settings under Languages, Spell check.
+
+### What is saved
+
+The editor checks every change on two levels. For “builds”, the reader must accept the page's own file, the theme
+must have its template, and its address must be free. For “publishes”, the page must also pass the publish checks on
+its front matter and text. Draft, scheduled and archived pages are judged as published. All other checks belong to
+the build. The dev server reports a failed build in the terminal.
+
+Editing, adding, deleting, moving or merging a block, undo, redo and restoring a version all follow the same rule.
+The editor checks the proposed text first. If it fails either level, the editor checks the old text and refuses a
+change from passing to failing. A failure to run the check leaves the file alone. The check uses the site of the
+latest build that reached rendering, with the free addresses claimed by editor writes since then.
+
+A page that cannot publish yet stays editable. Its front matter badge lists the reasons. Without front matter or a
+marked title, the warning appears on the editor control at the bottom right.
+
+An edit of a block that changes a neighbouring block or turns the subtitle into a paragraph is refused. New block
+inserts the typed text below the selected block. Markanto can read it as part of the preceding block, for example a
+further list item. If it yields no content, the field stays open. Block edits require consistent LF or CRLF line ends.
+Undo, redo and restore use the stored text with its original line ends. All writes require a valid UTF-8 file.
+
+Each change names the SHA-256 hash of the file's bytes. The editor syncs the replacement to disk and checks the hash
+again immediately before renaming it over the page. This requires write access to the page and its directory. Other
+hard links to the old file keep its previous contents. An outdated revision, block or page gets 409 `stale`. A
+block's id includes its file, revision and source position.
+
+The editor loads immediately. Requests for blocks, heads, bundle files (`/__hadley/files/<id>`), history and writes wait
+for the first build.
+Until the first successful build, block edits and reads of blocks, heads or history for a page this server has never
+written get 503 and point to the terminal. A history write to an unknown page gets 409 `stale`. An open draft can be
+saved once the server renders the same revision of its file.
+
+After a failed build, block ids follow the HTML still served at each address. If a save changed a page the build
+did not write again, its old blocks give 409 until you fix what the terminal names and the build writes the page,
+or undo the change. Undo remains available at the old address until a build writes the moved page at its new address
+or another page at the old address.
+
+A refresh that would change the page, or a reload requested by the editor, waits until the open field closes or its
+save succeeds. Cancel and leaving edit mode ask before discarding changed text. While unsaved text is in a field, the
+page also requests the browser's confirmation before unload, including a reload after a dev server restart. If the
+file changed on disk, the field keeps the text for copying. If a draft survives a restart, saving it reloads the
+page. A late reply to an earlier field leaves the current field in place.
 
 ### Up to date in place
 
@@ -82,24 +123,28 @@ open page fetches itself once the dev server has built it, and replaces only the
 the smallest element that differs, such as a reading time; its title, description and JSON-LD follow too. Scroll
 position, an open card and the chat stay, and a page that did not change does nothing. After a change of its own the
 editor is locked until the page is up to date: a field being saved stays, its Save saying Saving…, until the page shows
-the block; a change from outside waits while a field is open; a rebuild that fails frees the editor and says so. The
-page reloads as before when anything else changed (the theme, `config.lima`, data, pictures), when a stylesheet or
-script of the page's head differs, when nothing comes within 15 seconds, and on any error. A theme whose scripts hang on
-blocks of the content hears of the new ones (themes.md, "Editor").
+the block. A change from outside waits while a field is open. After a rebuild fails, the tab shows the HTML the
+server has for it, frees the editor and points to the terminal; a 404 page stays as it is, even when the failed build
+wrote its address. Releasing a held refresh keeps that notice until the next successful build.
+The page reloads after a successful change to the theme, `config.lima`, data or pictures, when a stylesheet or script
+of its head differs, after a successful build when the page was a 404 page or now is one, when nothing comes within 15
+seconds, or when the refresh encounters an error. A reload also
+waits for an open field. A theme hears of new blocks (themes.md, "Editor").
 
 ### Versions
 
-The editor keeps every version of a page's Markdown file the dev server sees, whoever wrote it: the editor, the chat's
-agent or another program. When the build reads a page that changed since its last version, the page is kept as it is
-now; the editor keeps the page before and after each of its changes, with what it did. In edit mode, Versions in the
-control at the bottom right lists them by day, newest first, with when, by whom and what; a page that changed while the
+A version holds the text of a page at the time it changed. In edit mode, Versions in the bottom-right control lists
+them by day, newest first, with when, by whom and what. Builds and writes take turns. A build records the UTF-8 page
+text it reads. An editor write keeps the versions before and after the change. If either cannot be kept, the change
+fails. A failed write preserves redo. Deleting versions waits its turn with writes. A page that changed while the
 chat's agent was working is said to have changed while it worked, which is all the dev server knows. One opened in its
 row shows what restoring it would change: a line that goes with −, one that comes with +, and in a line changed for
 another the words that differ. Restore asks first, writes it to the file as any change does, and keeps the page it
 replaces as a version, so that going forward again is as easy; the version history says which one it brought back, by
 its name or its time; with a field open, it asks to close it first. Keep gives a version a name, such as "before the
-rework", and a kept version stays; of the unnamed, the last 100 of each page stay. A version can be deleted, after a
-question, and so can every unnamed one at once; the page as it is never. The versions live in `.hadley/history/` of the
+rework", and a kept version stays. Each page keeps up to 100 unnamed versions. Pruning keeps the current version and
+the undo target of a new change. A version can be deleted, after a question, and so can every unnamed one at once;
+the page as it is never. The versions live in `.hadley/history/` of the
 site, each state once, never in its repository, and `hadley clean` leaves them; they need nothing but hadley, on any
 system. A page of more than 5,000 lines, or two versions that differ in too much of it, are not compared, only restored.
 
@@ -107,7 +152,7 @@ Beside Versions, Undo and Redo (Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y, Cmd on a Mac, wh
 among its versions: the editor's changes, the agent's and those from outside alike, each button's title saying which
 change it takes back or brings back, and when. Undo goes back to the version a change was made on, change by change,
 Redo forth again; a step writes the file as any change, but makes no version, and Versions marks the one the page stands
-at, and those an undo left as undone. A change after an undo is made on that version, and every version stays. A block
+at, and those an undo left as undone. A change after an undo is made on that version. A block
 is deleted, moved or merged without a question; for a few seconds a note above the control offers to undo it.
 
 ## Chat

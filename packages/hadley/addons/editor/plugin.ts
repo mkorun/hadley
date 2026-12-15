@@ -2,23 +2,23 @@
  * The block editor's Vite plugin: the routes under /__hadley/, each handed to the module that answers it. The editor's
  * browser code (browser-files.ts), Lima's reader for the browser, the bundle's files (bundle.ts), a block read and
  * changed (edits.ts), a picture added (upload.ts) or a file taken away (trash.ts), the versions (history-routes.ts),
- * and whether the server runs older code than lies on the disk (lib/code-stamp.ts). Writes go one at a time.
+ * and whether the server runs older code than lies on the disk (lib/code-stamp.ts). Writes go one at a time (write.ts).
  */
 import type { Plugin } from 'vite'
-import type { ServerResponse } from 'node:http'
+import type { IncomingMessage, ServerResponse } from 'node:http'
 import { readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { codeChanged } from '../../lib/code-stamp.ts'
-import { pageHeads } from './blocks.ts'
 import { browserFile } from './browser-files.ts'
 import { serveBundleFile } from './bundle.ts'
-import { handleDelete, handleGet, handleMerge, handleMove, handlePatch } from './edits.ts'
-import { historyRoute } from './history-routes.ts'
+import { handleDelete, handleGet, handleHeads, handleMerge, handleMove, handlePatch } from './edits.ts'
+import { readHistory, writeHistory } from './history-routes.ts'
 import { getLang, send } from './http.ts'
 import { t, type Lang } from './i18n.ts'
 import { handleTrash } from './trash.ts'
 import { handleUpload } from './upload.ts'
+import { oneAtATime } from './write.ts'
 
 // Lima's own reader, for the browser: the editor shows the front matter's keys where outline() finds them
 const limaDir = dirname(fileURLToPath(import.meta.resolve('@limaformat/lima')))
@@ -47,19 +47,40 @@ async function serveLima(res: ServerResponse, filename: string, lang: Lang): Pro
   }
 }
 
-// The editor's writes one after another: each reads its file, checks the hash and writes before the next reads, so two
-// changes at once cannot both pass the check and the second write over the first (review 2026-10-29)
-let writing: Promise<unknown> = Promise.resolve()
-export function oneAtATime(write: () => Promise<void>): Promise<void> {
-  const run = writing.then(write)
-  writing = run.catch(() => undefined)
-  return run
+type PageRoute = (req: IncomingMessage, res: ServerResponse, lang: Lang) => Promise<void>
+
+const reads = new Map<string, PageRoute>([
+  ['/__hadley/heads', handleHeads],
+  ['/__hadley/history', readHistory],
+  ['/__hadley/history/steps', readHistory],
+  ['/__hadley/history/version', readHistory],
+])
+
+const writes = new Map<string, PageRoute>([
+  ['/__hadley/patch', handlePatch],
+  ['/__hadley/delete', handleDelete],
+  ['/__hadley/move', handleMove],
+  ['/__hadley/merge', handleMerge],
+  ['/__hadley/upload', (req, res) => oneAtATime(() => handleUpload(req, res))],
+  ['/__hadley/trash', (req, res, lang) => oneAtATime(() => handleTrash(req, res, lang))],
+  ['/__hadley/history/restore', writeHistory],
+  ['/__hadley/history/name', writeHistory],
+  ['/__hadley/history/delete', writeHistory],
+  ['/__hadley/history/step', writeHistory],
+])
+
+function pageRoute(method: string, path: string): PageRoute | undefined {
+  if (method === 'POST') return writes.get(path)
+  if (method !== 'GET') return
+  if (path.startsWith('/__hadley/block/')) return handleGet
+  if (path.startsWith('/__hadley/files/')) return (_req, res, lang) => serveBundleFile(res, path, lang)
+  return reads.get(path)
 }
 
 // said once in the terminal, whatever the pages ask
 let toldStale = false
 
-export function blockEditorPlugin(): Plugin {
+export function blockEditorPlugin(firstBuild: Promise<void>): Plugin {
   return {
     name: 'hadley-block-editor',
     configureServer(server) {
@@ -69,43 +90,15 @@ export function blockEditorPlugin(): Plugin {
 
         const method = req.method ?? 'GET'
         const lang = getLang(req)
+        const path = url.split('?')[0]!
 
-        let handler: Promise<void> | null = null
+        let handler: Promise<void>
 
         if (method === 'GET' && url.startsWith('/__hadley/editor/')) {
-          handler = serveBrowserFile(res, url.split('?')[0]!, lang)
-        } else if (method === 'GET' && url.startsWith('/__hadley/files/')) {
-          handler = serveBundleFile(res, url, lang)
+          handler = serveBrowserFile(res, path, lang)
         } else if (method === 'GET' && LIMA_MODULE.test(url)) {
           handler = serveLima(res, LIMA_MODULE.exec(url)?.[1] ?? '', lang)
-        } else if (method === 'GET' && url.split('?')[0] === '/__hadley/heads') {
-          // the blocks that edit the page's title and subtitle, which the editor opens where the theme marks them
-          const path = new URL(url, 'http://localhost').searchParams.get('path') ?? ''
-          const heads = pageHeads.get(path)
-          handler = Promise.resolve(
-            send(res, 200, {
-              ...(heads?.title ? { title: heads.title } : {}),
-              ...(heads?.subtitle ? { subtitle: heads.subtitle } : {}),
-              ...(heads?.frontMatter ? { frontMatter: heads.frontMatter } : {}),
-              ...(heads?.undescribed ? { undescribed: true } : {}),
-            }),
-          )
-        } else if (method === 'GET' && url.startsWith('/__hadley/block/')) {
-          handler = handleGet(req, res)
-        } else if (method === 'POST' && url.split('?')[0] === '/__hadley/patch') {
-          handler = oneAtATime(() => handlePatch(req, res))
-        } else if (method === 'POST' && url.split('?')[0] === '/__hadley/delete') {
-          handler = oneAtATime(() => handleDelete(req, res))
-        } else if (method === 'POST' && url.split('?')[0] === '/__hadley/move') {
-          handler = oneAtATime(() => handleMove(req, res))
-        } else if (method === 'POST' && url.split('?')[0] === '/__hadley/merge') {
-          handler = oneAtATime(() => handleMerge(req, res))
-        } else if (method === 'POST' && url.split('?')[0] === '/__hadley/upload') {
-          handler = oneAtATime(() => handleUpload(req, res))
-        } else if (method === 'POST' && url.split('?')[0] === '/__hadley/trash') {
-          // a file of a page's bundle taken away, into the site's .hadley/trash/ (trash.ts)
-          handler = oneAtATime(() => handleTrash(req, res, lang))
-        } else if (method === 'GET' && url.split('?')[0] === '/__hadley/stale') {
+        } else if (method === 'GET' && path === '/__hadley/stale') {
           // hadley's own code changed since the start: the editor asks the author to restart (lib/code-stamp.ts)
           handler = codeChanged().then((stale) => {
             if (stale && !toldStale) {
@@ -114,20 +107,15 @@ export function blockEditorPlugin(): Plugin {
             }
             send(res, 200, { stale })
           })
-        } else if (url.startsWith('/__hadley/history')) {
-          // the time machine (history-routes.ts)
-          handler = historyRoute(req, res, lang).then((answered) => {
-            if (!answered) send(res, 404, { error: t(lang, 'notFound') })
-          })
+        } else {
+          const route = pageRoute(method, path)
+          if (!route) return send(res, 404, { error: t(lang, 'notFound') })
+          handler = firstBuild.then(() => route(req, res, lang))
         }
 
-        if (handler) {
-          handler.catch((err) => {
-            if (!res.headersSent) send(res, 500, { error: String(err) })
-          })
-        } else {
-          send(res, 404, { error: t(lang, 'notFound') })
-        }
+        handler.catch((err) => {
+          if (!res.headersSent) send(res, 500, { error: String(err) })
+        })
       })
     },
   }

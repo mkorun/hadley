@@ -60,6 +60,8 @@ export async function startDevServer({
   let pagesDue = false
   const pagesWaiting: (() => void)[] = []
   const PAGES_WAIT = 30_000
+  const firstBuild = Promise.withResolvers<void>()
+  if (noBuild) firstBuild.resolve()
   const pagesReady = () =>
     pagesDue
       ? new Promise<void>((resolve) => {
@@ -293,7 +295,7 @@ export async function startDevServer({
         },
       },
       ...(chat ? [chat.plugin] : []),
-      ...(editor ? [editor.blockEditorPlugin()] : []),
+      ...(editor ? [editor.blockEditorPlugin(firstBuild.promise)] : []),
       {
         name: 'hadley-static',
         configureServer(server) {
@@ -473,22 +475,19 @@ export async function startDevServer({
     devLog(`Rebuilding (${reason})...`)
     try {
       // the search index too, before the reload: a page that loads search.js finds it whole
-      await build(siteDir, outputMode === 'dev' ? 'dev' : 'publish', {
-        localServer: true,
-        ...(editor
-          ? {
-              blockEditorHook: (doc, filePath, rawDoc, page) => editor.registerPageBlocks(doc, rawDoc, filePath, page),
-            }
-          : {}),
-      })
+      if (editor) await editor.buildWithEditor((hooks) => build(siteDir, 'dev', { localServer: true, ...hooks }))
+      else await build(siteDir, outputMode === 'dev' ? 'dev' : 'publish', { localServer: true })
       lastBuildOk = true
       pagesSettled()
       if (!shuttingDown) {
         vite.moduleGraph.invalidateAll()
         if (editor && soft) vite.ws.send({ type: 'custom', event: 'hadley:built' })
         // Without an open page Vite keeps the reload for the next that connects, which would load twice and cut off
-        // its scripts while they load; a page asked for meanwhile waits for this build (pagesReady) instead.
-        else if (vite.ws.clients.size) vite.ws.send({ type: 'full-reload' })
+        // its scripts while they load; a page asked for meanwhile waits for this build (pagesReady) instead. With the
+        // editor the page reloads itself, once no field is open whose text the reload would lose
+        // (addons/editor/browser/refresh/reload.ts)
+        else if (vite.ws.clients.size)
+          vite.ws.send(editor ? { type: 'custom', event: 'hadley:reload' } : { type: 'full-reload' })
       }
     } catch (err) {
       lastBuildOk = false
@@ -497,6 +496,7 @@ export async function startDevServer({
       // the editor waits for the page after a change of its own: it is free again and says so
       if (editor && !shuttingDown) vite.ws.send({ type: 'custom', event: 'hadley:build-failed' })
     } finally {
+      firstBuild.resolve()
       buildRunning = false
       if (!shuttingDown) devLog(hasKeyboard ? 'r = rebuild · q = quit' : '(no keyboard: not a terminal)')
       if (buildQueued && !shuttingDown) {
@@ -539,7 +539,8 @@ export async function startDevServer({
         }
         // comments.json is written per-approval during TUI — the build only reads
         // _comments.html, so skip these intermediate writes to avoid spurious rebuilds.
-        if (filename.endsWith('comments.json') || isSystemFile(basename(filename))) return
+        const name = basename(filename)
+        if (filename.endsWith('comments.json') || isSystemFile(name) || editor?.isEditorTemp(name)) return
         // a picture the editor added: its reload would close the field (addons/editor/upload.ts, wroteItself)
         if (editor?.wroteItself(join(dir, filename))) return
         // on Windows a file the build only read is reported too

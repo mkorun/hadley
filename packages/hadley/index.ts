@@ -25,7 +25,16 @@ import { readCoverMatrices } from './lib/cover-matrices.ts'
 import { loadOgDesign } from './lib/og.ts'
 import { Output } from './lib/output.ts'
 import { settle } from './lib/problems.ts'
-import { buildCovers, buildFiles, buildOgImages, checkSitePaths, pageOwner, planOgImages } from './lib/page-files.ts'
+import { noTemplate, pageCheck, type PageCheck } from './lib/page-check.ts'
+import {
+  buildCovers,
+  buildFiles,
+  buildOgImages,
+  checkSitePaths,
+  htmlPath,
+  pageOwner,
+  planOgImages,
+} from './lib/page-files.ts'
 import { errorCopies } from './lib/error-pages.ts'
 import { renderContent, type BlockEditorHook } from './lib/render-content.ts'
 import { robotsTxt } from './lib/robots.ts'
@@ -35,14 +44,21 @@ import { highlightingThemes, readConfig, readMetaFiles, templateOptions, underMa
 import { siteHost, siteRoot } from './lib/site-root.ts'
 import { sitemapXml } from './lib/sitemap.ts'
 import { assetsFor, planTheme, published, writeTheme } from './lib/theme-files.ts'
+import type { Page } from './lib/site.ts'
 import { writePages } from './lib/write-pages.ts'
 import { checkComments } from './addons/forms/render.ts'
 
-// siteDir: the site's directory (lib/site-root.ts)
+// siteDir: the site's directory (lib/site-root.ts). The block editor's hooks (addons/editor): `pageCheckHook` takes
+// the site read for this build; pageWrittenHook reports each HTML file once written.
 export async function build(
   siteDir: string,
   outputMode: 'dev' | 'publish',
-  opts?: { localServer?: boolean; blockEditorHook?: BlockEditorHook },
+  opts?: {
+    localServer?: boolean
+    blockEditorHook?: BlockEditorHook
+    pageCheckHook?: (check: PageCheck) => void
+    pageWrittenHook?: (page: Page) => void
+  },
 ): Promise<{ searchable: string[]; planned: string[] }> {
   const isPublish = outputMode === 'publish'
   // a publish build for the local server is a preview, kept apart from what goes to the server (docs/deploy.md)
@@ -98,17 +114,14 @@ export async function build(
   // a page names a template of the theme, or the build stops before any work
   const untemplated = allPages.filter((page) => page.outputs.html && !Object.hasOwn(templates, page.template))
   if (untemplated.length > 0) {
-    const lines = untemplated.map(
-      (p) => `${p.file}: the theme has no template ${p.template} (templates/${p.template}.chase)`,
-    )
+    const lines = untemplated.map((p) => `${p.file}: ${noTemplate(p.template)}`)
     throw new Error(`cannot build:\n${lines.join('\n')}`)
   }
 
   // The plan (lib/output.ts): every page, theme and site file is claimed before anything is built, so two owners of
   // one path stop the build before any work; a page's own files, the syntax stylesheet, the covers and the og images
   // are claimed as they are built or planned, before any site path is checked and any page renders.
-  for (const page of allPages)
-    if (page.outputs.html) output.claim(page.urlPath.slice(1) + 'index.html', pageOwner(page))
+  for (const page of allPages) if (page.outputs.html) output.claim(htmlPath(page), pageOwner(page))
   for (const page of allPages)
     if (page.outputs.markdown) output.claim(markdownPath(page), `${pageOwner(page)}: Markdown twin`)
   for (const file of themeFiles.values()) output.claim(file.name, `theme: ${file.source}`)
@@ -227,15 +240,21 @@ export async function build(
   await writeFile(cachePath, JSON.stringify(imageCache))
   doneOg(og ? `${ogImages.built} new · ${ogImages.cached} cached` : 'off', settle(ogImages.problems, isPublish))
 
+  opts?.pageCheckHook?.(pageCheck(site, new Set(Object.keys(templates))))
   const doneRender = logger.step('render pages')
-  const pages = await writePages(templates, output, {
-    site,
-    feeds,
-    assets: assetsFor(assetNames),
-    isPublish,
-    og: og !== undefined,
-    coverMatrices,
-  })
+  const pages = await writePages(
+    templates,
+    output,
+    {
+      site,
+      feeds,
+      assets: assetsFor(assetNames),
+      isPublish,
+      og: og !== undefined,
+      coverMatrices,
+    },
+    opts?.pageWrittenHook,
+  )
   doneRender(`${pages.count} pages → ${outputDir}/`, settle(pages.problems, isPublish))
   if (isVerbose) {
     logger.verbose(

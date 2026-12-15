@@ -1,5 +1,6 @@
 import { describe, it, beforeEach, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { once } from 'node:events'
 import http from 'node:http'
@@ -19,8 +20,9 @@ import {
   without,
   type Version,
 } from '../history.ts'
-import { historyRoute } from '../history-routes.ts'
+import { readHistory, writeHistory } from '../history-routes.ts'
 import { pageHeads } from '../blocks.ts'
+import { buildWithEditor } from '../index.ts'
 
 let root: string
 let page: string
@@ -37,6 +39,17 @@ afterEach(async () => {
 })
 
 describe('the versions of a page', () => {
+  it('requires the dev server to start the site history before use', () => {
+    const probe = spawnSync(process.execPath, ['--eval', "import { siteHistory } from './history.ts'; siteHistory()"], {
+      cwd: new URL('..', import.meta.url),
+      encoding: 'utf8',
+      timeout: 30_000,
+    })
+    assert.equal(probe.error, undefined)
+    assert.equal(probe.status, 1)
+    assert.match(probe.stderr, /no site history has been started/)
+  })
+
   it('keeps each state once, newest first, and a text only by a hash of its log', async () => {
     const versions = history(root)
     assert.ok(await versions.record(page, 'one\n', 'outside'))
@@ -204,7 +217,7 @@ describe('the versions of a page', () => {
     seen(page, 'by hand\n')
     // seen() does not wait; a list of the same history waits for what was queued before it (no time to guess:
     // 50 ms were too few on the macOS runner, CI 42778948819)
-    const listed = await siteHistory()!.list(page)
+    const listed = await siteHistory().list(page)
     assert.deepEqual(
       listed.map(({ by, agent: name }) => ({ by, name })),
       [
@@ -220,13 +233,11 @@ describe('the routes of the time machine', () => {
   let origin: string
   beforeEach(async () => {
     startHistory(root)
+    // the rule is the editor's for every change (tests/rule.test.ts): here every page can publish
+    await buildWithEditor(async ({ pageCheckHook }) => pageCheckHook(async () => ({ builds: true, reasons: [] })))
     server = http.createServer((req, res) => {
-      void historyRoute(req, res, 'en').then((answered) => {
-        if (!answered) {
-          res.statusCode = 404
-          res.end()
-        }
-      })
+      const handle = req.method === 'POST' ? writeHistory : readHistory
+      void handle(req, res, 'en')
     })
     server.listen(0, 'localhost')
     await once(server, 'listening')
@@ -246,16 +257,16 @@ describe('the routes of the time machine', () => {
     seen(page, 'first\n')
     await writeFile(page, 'second\n')
     seen(page, 'second\n')
-    await siteHistory()!.list(page) // what seen() queued is written
+    await siteHistory().list(page) // what seen() queued is written
     // a page the build did not register has none, whatever the browser names
-    assert.equal((await fetch(`${origin}/__hadley/history?path=/a/`)).status, 404)
+    assert.equal((await fetch(`${origin}/__hadley/history?path=/a/`)).status, 409)
     pageHeads.set('/a/', { filePath: page })
 
     const listed = (await (await fetch(`${origin}/__hadley/history?path=/a/`)).json()) as {
-      current: string
+      revision: string
       versions: Version[]
     }
-    assert.equal(listed.current, hash('second\n'))
+    assert.equal(listed.revision, hash('second\n'))
     assert.equal(listed.versions.length, 2)
     const old = await fetch(`${origin}/__hadley/history/version?path=/a/&hash=${hash('first\n')}`)
     assert.deepEqual(await old.json(), { text: 'first\n' })
@@ -274,18 +285,19 @@ describe('the routes of the time machine', () => {
     const stale = await post('/__hadley/history/restore', {
       path: '/a/',
       hash: hash('first\n'),
-      current: hash('other\n'),
+      revision: hash('other\n'),
     })
     assert.equal(stale.status, 409)
+    assert.equal(((await stale.json()) as { stale?: boolean }).stale, true)
     const named = (await (await fetch(`${origin}/__hadley/history?path=/a/`)).json()) as { versions: Version[] }
     const source = named.versions.find((v) => v.hash === hash('first\n'))!
     const back = await post('/__hadley/history/restore', {
       path: '/a/',
       hash: hash('first\n'),
       at: source.at,
-      current: hash('second\n'),
+      revision: hash('second\n'),
     })
-    assert.equal(back.status, 200)
+    assert.deepEqual([back.status, await back.json()], [200, { ok: true, revision: hash('first\n') }])
     assert.equal(await readFile(page, 'utf-8'), 'first\n')
     const after = (await (await fetch(`${origin}/__hadley/history?path=/a/`)).json()) as { versions: Version[] }
     // the restore names the version it brought back
@@ -305,7 +317,7 @@ describe('the routes of the time machine', () => {
     assert.ok(now && left)
     assert.equal((await post('/__hadley/history/delete', { path: '/a/', hash: now.hash, at: now.at })).status, 404)
     assert.equal((await post('/__hadley/history/delete', { path: '/a/', hash: left.hash })).status, 400)
-    assert.equal((await post('/__hadley/history/delete', { path: '/b/', unnamed: true })).status, 404)
+    assert.equal((await post('/__hadley/history/delete', { path: '/b/', unnamed: true })).status, 409)
     assert.equal((await post('/__hadley/history/delete', { path: '/a/', hash: left.hash, at: left.at })).status, 200)
     const all = await post('/__hadley/history/delete', { path: '/a/', unnamed: true })
     assert.deepEqual(await all.json(), { removed: 0 })
@@ -321,7 +333,7 @@ describe('the routes of the time machine', () => {
   it('restores nothing where the page as it is cannot be kept as a version', async () => {
     await writeFile(page, 'first\n')
     seen(page, 'first\n')
-    await siteHistory()!.list(page) // what seen() queued is written
+    await siteHistory().list(page) // what seen() queued is written
     pageHeads.set('/a/', { filePath: page })
     // review 2026-11-09: the history could not be written, and a restore overwrote a page no version held
     await writeFile(page, 'unkept\n')
@@ -331,7 +343,7 @@ describe('the routes of the time machine', () => {
     const back = await post('/__hadley/history/restore', {
       path: '/a/',
       hash: hash('first\n'),
-      current: hash('unkept\n'),
+      revision: hash('unkept\n'),
     })
     assert.equal(back.status, 500)
     assert.equal(await readFile(page, 'utf-8'), 'unkept\n')
@@ -342,44 +354,44 @@ describe('the routes of the time machine', () => {
     seen(page, 'one\n')
     await writeFile(page, 'two\n')
     seen(page, 'two\n')
-    await siteHistory()!.list(page) // what seen() queued is written
+    await siteHistory().list(page) // what seen() queued is written
     pageHeads.set('/a/', { filePath: page })
     const ask = async () =>
       (await (await fetch(`${origin}/__hadley/history/steps?path=/a/`)).json()) as {
-        current: string
+        revision: string
         undo?: { by: string }
         redo?: { by: string }
       }
     const before = await ask()
-    assert.equal(before.current, hash('two\n'))
+    assert.equal(before.revision, hash('two\n'))
     assert.equal(before.undo?.by, 'outside')
     assert.equal(before.redo, undefined)
-    assert.equal((await post('/__hadley/history/step', { path: '/a/', way: 'undo', current: hash('x') })).status, 409)
+    assert.equal((await post('/__hadley/history/step', { path: '/a/', way: 'undo', revision: hash('x') })).status, 409)
     assert.equal(
-      (await post('/__hadley/history/step', { path: '/a/', way: 'sideways', current: before.current })).status,
+      (await post('/__hadley/history/step', { path: '/a/', way: 'sideways', revision: before.revision })).status,
       400,
     )
     const list = async () =>
       (await (await fetch(`${origin}/__hadley/history?path=/a/`)).json()) as { at: number; versions: Version[] }
     const [second, first] = (await list()).versions
     assert.ok(first && second)
-    const step = async (way: string, current: string) =>
-      (await post('/__hadley/history/step', { path: '/a/', way, current })).status
+    const step = async (way: string, revision: string) =>
+      (await post('/__hadley/history/step', { path: '/a/', way, revision })).status
     // back and forth, again and again: the page moves among the versions, and no version comes of it
     for (let i = 0; i < 3; i++) {
-      assert.equal(await step('undo', (await ask()).current), 200)
+      assert.equal(await step('undo', (await ask()).revision), 200)
       assert.equal(await readFile(page, 'utf-8'), 'one\n')
       seen(page, 'one\n')
       const undone = await ask()
       assert.equal(undone.undo, undefined)
       assert.equal(undone.redo?.by, 'outside')
       assert.equal((await list()).at, first.at)
-      assert.equal(await step('redo', undone.current), 200)
+      assert.equal(await step('redo', undone.revision), 200)
       assert.equal(await readFile(page, 'utf-8'), 'two\n')
       seen(page, 'two\n')
       assert.equal((await ask()).redo, undefined)
     }
-    await siteHistory()!.list(page) // what seen() queued is written
+    await siteHistory().list(page) // what seen() queued is written
     assert.equal((await list()).versions.length, 2)
     assert.equal((await list()).at, second.at)
   })

@@ -16,16 +16,18 @@ export function resolveLang(value: string | null | undefined): Lang {
   return value === 'de' ? 'de' : DEFAULT_LANG
 }
 
-type Key =
+export type Key =
   | 'assetNotFound'
   | 'blockNotFound'
   | 'blockFixed'
   | 'headEmpty'
   | 'headLost'
+  | 'invalidUtf8'
   | 'couldNotReadFile'
   | 'mixedLineEnds'
   | 'fileLoneCarriageReturn'
   | 'loneCarriageReturn'
+  | 'directoryNotWritable'
   | 'couldNotWriteFile'
   | 'contentTypeMustBeJson'
   | 'invalidJson'
@@ -33,8 +35,13 @@ type Key =
   | 'blockIdMissing'
   | 'newTextMissing'
   | 'directionInvalid'
-  | 'fileChangedSinceOpen'
-  | 'parseError'
+  | 'revisionMissing'
+  | 'pageNotBuilt'
+  | 'stale'
+  | 'wouldNotBuild'
+  | 'wouldNotPublish'
+  | 'cannotCheck'
+  | 'nothingInserted'
   | 'editChangedOtherContent'
   | 'firstBlockCannotMoveUp'
   | 'lastBlockCannotMoveDown'
@@ -54,7 +61,6 @@ type Key =
   | 'pictureNotPlain'
   | 'pictureBroken'
   | 'pictureUnpacksTooFar'
-  | 'pageUnknown'
   | 'versionUnknown'
   | 'versionNotKept'
 
@@ -64,12 +70,14 @@ const MESSAGES: Record<Lang, Record<Key, string>> = {
     blockNotFound: 'Block nicht gefunden',
     blockFixed: 'Titel, Untertitel und Front Matter werden bearbeitet, nicht verschoben, verbunden oder gelöscht',
     headEmpty: 'Ein Titel oder Untertitel ist nicht leer',
-    headLost: 'Danach wäre der Titel oder Untertitel im Text keiner mehr',
+    headLost: 'Danach wäre der Untertitel im Text keiner mehr',
+    invalidUtf8: 'Die Datei enthält ungültiges UTF-8',
     couldNotReadFile: 'Datei konnte nicht gelesen werden',
     mixedLineEnds: 'Die Datei mischt LF- und CRLF-Zeilenenden; der Editor braucht eine Art durchgehend',
     fileLoneCarriageReturn:
       'Die Datei enthält ein einzelnes Wagenrücklaufzeichen (\\r); der Editor braucht durchgehend LF- oder CRLF-Zeilenenden',
     loneCarriageReturn: 'Der Text enthält ein einzelnes Wagenrücklaufzeichen (\\r), das kein Zeilenende ist',
+    directoryNotWritable: 'Das Verzeichnis der Seite ist nicht beschreibbar',
     couldNotWriteFile: 'Datei konnte nicht geschrieben werden',
     contentTypeMustBeJson: 'Content-Type muss application/json sein',
     invalidJson: 'ungültiges JSON',
@@ -77,8 +85,14 @@ const MESSAGES: Record<Lang, Record<Key, string>> = {
     blockIdMissing: 'blockId fehlt oder ist kein String',
     newTextMissing: 'newText fehlt oder ist kein String',
     directionInvalid: 'direction muss "up" oder "down" sein',
-    fileChangedSinceOpen: 'Datei wurde seit dem letzten Öffnen geändert — bitte Seite neu laden',
-    parseError: 'Parse-Fehler',
+    revisionMissing: 'revision fehlt oder ist kein String',
+    pageNotBuilt: 'Die Seite ist noch nicht gebaut. Der Grund steht im Terminal.',
+    stale: 'Die Seite hat sich geändert, seit sie hier gezeigt wurde; nichts wurde geschrieben',
+    wouldNotBuild: 'Nicht gespeichert: Die Seite erfüllt die Build-Prüfung des Editors nicht mehr:',
+    wouldNotPublish:
+      'Nicht gespeichert: Vor dieser Änderung ließ sich die Seite veröffentlichen, danach nicht mehr, denn:',
+    cannotCheck: 'Nicht gespeichert: Es ließ sich nicht prüfen, ob sich die Seite danach noch veröffentlichen lässt:',
+    nothingInserted: 'Leerzeichen und Leerzeilen allein sind kein Block; nichts wurde eingefügt',
     editChangedOtherContent:
       'Diese Änderung hat auch Inhalt außerhalb des bearbeiteten Blocks verändert — bitte Seite neu laden und erneut versuchen',
     firstBlockCannotMoveUp: 'Erster Block kann nicht nach oben verschoben werden',
@@ -100,21 +114,22 @@ const MESSAGES: Record<Lang, Record<Key, string>> = {
     pictureNotPlain: 'Unter diesem Namen liegt keine einfache Datei; der Editor ersetzt sie nicht',
     pictureBroken: 'Das Bild ist abgeschnitten oder beschädigt; der Build könnte es nicht lesen',
     pictureUnpacksTooFar: 'Das PNG enthält gepackte Daten, die sich auf über 8 MiB entpacken',
-    pageUnknown: 'Für diese Seite gibt es hier keine Versionen',
     versionUnknown: 'Diese Fassung der Seite gibt es nicht (mehr)',
-    versionNotKept: 'Die aktuelle Fassung ließ sich nicht sichern; nichts geändert',
+    versionNotKept: 'Die Fassungen der Seite vor und nach der Änderung ließen sich nicht sichern; nichts geändert',
   },
   en: {
     assetNotFound: 'Asset not found',
     blockNotFound: 'Block not found',
     blockFixed: 'A title, subtitle or front matter is edited, not moved, merged or deleted',
     headEmpty: 'A title or subtitle is not empty',
-    headLost: 'This would turn the title or subtitle in the text into something else',
+    headLost: 'This would turn the subtitle in the text into something else',
+    invalidUtf8: 'The file contains invalid UTF-8',
     couldNotReadFile: 'Could not read file',
     mixedLineEnds: 'The file mixes LF and CRLF line ends; the editor needs one kind throughout',
     fileLoneCarriageReturn:
       'The file holds a lone carriage return (\\r); the editor needs LF or CRLF line ends throughout',
     loneCarriageReturn: 'The text holds a lone carriage return (\\r), which is no line end',
+    directoryNotWritable: 'The page directory is not writable',
     couldNotWriteFile: 'Could not write file',
     contentTypeMustBeJson: 'Content-Type must be application/json',
     invalidJson: 'invalid JSON',
@@ -122,8 +137,13 @@ const MESSAGES: Record<Lang, Record<Key, string>> = {
     blockIdMissing: 'blockId missing or not a string',
     newTextMissing: 'newText missing or not a string',
     directionInvalid: 'direction must be "up" or "down"',
-    fileChangedSinceOpen: 'File changed since it was opened — please reload the page',
-    parseError: 'Parse error',
+    revisionMissing: 'revision missing or not a string',
+    pageNotBuilt: 'The page is not built yet. See the terminal for the reason.',
+    stale: 'The page has changed since it was shown here; nothing was written',
+    wouldNotBuild: 'Not saved: the page would no longer pass the editor’s build check:',
+    wouldNotPublish: 'Not saved: the page could be published before this change, and could not after it, because:',
+    cannotCheck: 'Not saved: whether the page could still be published after this change could not be checked:',
+    nothingInserted: 'Spaces and blank lines alone are no block; nothing was inserted',
     editChangedOtherContent:
       'This edit also changed content outside the edited block — please reload the page and try again',
     firstBlockCannotMoveUp: 'First block cannot be moved up',
@@ -145,9 +165,8 @@ const MESSAGES: Record<Lang, Record<Key, string>> = {
     pictureNotPlain: 'What lies under this name is no plain file; the editor does not replace it',
     pictureBroken: 'The picture is cut short or broken; the build could not read it',
     pictureUnpacksTooFar: 'The PNG holds packed data that unpacks to more than 8 MiB',
-    pageUnknown: 'This page has no versions here',
     versionUnknown: 'There is no such version of this page (any more)',
-    versionNotKept: 'Could not save the current version; nothing changed',
+    versionNotKept: 'Could not keep the versions of the page before and after the change; nothing changed',
   },
 }
 

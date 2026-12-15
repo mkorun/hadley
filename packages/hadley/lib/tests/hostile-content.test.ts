@@ -16,7 +16,9 @@ import { PARSE_OPTIONS } from '../../case/prepare-document.ts'
 import { build } from '../../index.ts'
 import { blockIdMap } from '../../addons/editor/blocks.ts'
 import { handleGet } from '../../addons/editor/edits.ts'
-import { registerPageBlocks } from '../../addons/editor/renderer.ts'
+import { buildWithEditor } from '../../addons/editor/index.ts'
+import { checkPage } from '../../addons/editor/rule.ts'
+import { noTemplate } from '../page-check.ts'
 import { slashed } from '../platform.ts'
 
 // The proof of the boundary in AGENTS.md (Security): hostile content goes through a whole publish build, from parsing
@@ -541,9 +543,7 @@ describe('hostile content, through a whole publish build', () => {
 
   it('gives the editor each block of a page exactly as its source holds it', async () => {
     const root = await site('editor', EVIL)
-    await quietly('editor', 'dev', {
-      blockEditorHook: (doc, filePath, rawDoc) => registerPageBlocks(doc, rawDoc, filePath),
-    })
+    await buildWithEditor((hooks) => quietly('editor', 'dev', hooks))
     const html = await readFile(join(root, '.hadley', 'dev', 'evil', 'index.html'), 'utf8')
     const texts: string[] = []
     for (const [, id] of html.matchAll(/data-hadley-id="([^"]*)"/g)) {
@@ -559,6 +559,21 @@ describe('hostile content, through a whole publish build', () => {
     assert.ok(texts.includes(`## Kopf${X}`))
     assert.ok(texts.includes(`\`\`\`html\n${X}\n\`\`\``))
     assert.ok(!texts.some((text) => text.includes('title:') || text.startsWith('# ')), 'the front matter or title')
+  })
+
+  it('gives the editor the publish check of the site as it built it, after the build completes', async () => {
+    await site('check', EVIL)
+    await buildWithEditor((hooks) => quietly('check', 'dev', hooks))
+    const file = [...blockIdMap.values()].find((entry) => entry.filePath.endsWith('evil.md'))!.filePath
+    // the page under the name the editor knows its file by, read as the build read it, with the theme's templates
+    const source = await readFile(file, 'utf8')
+    assert.deepEqual((await checkPage(file, source)).reasons, [])
+    assert.deepEqual((await checkPage(file, source.replace('---\n', '---\ntemplate: nowhere\n'))).reasons, [
+      noTemplate('nowhere'),
+    ])
+    assert.deepEqual((await checkPage(file, `${source}\n[^gone]\n`)).reasons, [
+      'footnote reference [^gone] has no definition',
+    ])
   })
 
   it('reads nothing outside the bundle in a dev build either: a draft is shown without it, silently', async () => {

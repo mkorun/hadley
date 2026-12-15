@@ -9,7 +9,7 @@ import type { Route } from '@playwright/test'
 const ways = {
   'the server answers 500': {
     fail: (route: Route) => route.fulfill({ status: 500, json: { error: 'Server fault' } }),
-    open: 'Failed to load block (500).',
+    open: 'Failed to load block (500):\nServer fault',
     save: 'Error saving (500):\nServer fault',
     move: 'Error moving (500):\nServer fault',
     delete: 'Error deleting (500):\nServer fault',

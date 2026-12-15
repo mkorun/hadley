@@ -3,13 +3,14 @@
  * (lib/site.ts), its lists and navigations, and the theme's texts. A page's state, outputs and language are decided
  * here and nowhere else; what is wrong with a page is collected for the build to decide (lib/problems.ts).
  */
+import { isUtf8 } from 'node:buffer'
 import { readFile } from 'node:fs/promises'
 import { basename, join as joinPath } from 'node:path'
 import { parseDocument, typographyText } from '../case/index.ts'
 import { readDestination } from '../case/destination.ts'
 import { fieldOf } from '../case/prepare-document.ts'
 import { bundleIdOf, CONTENT_ROOTS, pageFiles, type PageFile } from './bundles.ts'
-import { KNOWN_TYPES, STATES, readFrontMatter } from './front-matter.ts'
+import { KNOWN_TYPES, PageInputError, STATES, readFrontMatter } from './front-matter.ts'
 import type { Problem } from './problems.ts'
 import {
   checkConfig,
@@ -28,7 +29,7 @@ import { logger } from './logger.ts'
 import { fallingBehind, readSourceData, sourceFiles, sourcesOf } from './sources.ts'
 import { resolvePersons } from './persons.ts'
 import { urlPathProblem } from './site-paths.ts'
-import type { Config, Language, Page, PageState, Site } from './site.ts'
+import type { Config, Language, Page, PageReader, PageState, Site } from './site.ts'
 
 /** What reading one page needs of the site. */
 export interface Reading {
@@ -63,6 +64,7 @@ const loadSite = async (
     isPublish,
     today: localDay(new Date()),
   }
+  const readers = new Map<string, PageReader>()
   const site: Site = {
     config,
     defaultLanguage,
@@ -74,6 +76,7 @@ const loadSite = async (
     problems: [],
     skipped: 0,
     behind: [],
+    reader: (file) => readers.get(file),
   }
   // the pages of other repositories, read as content of their root, and their data, which every language's templates
   // read as site.data (docs/sources.md)
@@ -112,13 +115,14 @@ const loadSite = async (
     for (const file of files) {
       claimId(file.bundleId, file)
       const language = languageOf(file.language)
-      const { page, problems } = await parsePage(
-        String(await readFile(file.file)),
-        file,
-        root,
-        reading,
-        language.origin,
-      )
+      const bytes = await readFile(file.file)
+      const { page, problems } = await parsePage(bytes.toString('utf8'), file, root, reading, language.origin)
+      if (!isUtf8(bytes)) page.invalidUtf8 = bytes
+      // a page of another repository is edited there, not here (docs/sources.md)
+      if (!file.fromSource)
+        readers.set(file.file, (source) =>
+          parsePage(source, file, root, { ...reading, isPublish: true }, language.origin),
+        )
       claimId(page.id, file)
       if (language.pages[page.id]) {
         throw new Error(`${file.file}: the id ${page.id} is ${language.pages[page.id]!.file}'s already`)
@@ -218,16 +222,17 @@ export async function parsePage(
   const prefix = language !== defaultLanguage ? `/${language}` : ''
   // an error page's address is hadley's: a server and a host find it by its number (site.md, deploy.md)
   if (collectionId === 'errors' && front.urlPath !== undefined)
-    throw new Error(
+    throw new PageInputError(
       `${file.file}: an error page takes no urlPath; its address is ${prefix}/errors/${bundleId}/ (site.md)`,
     )
   const notePrefix = type === 'note' ? '/notes' : ''
   const urlPath =
     collectionId === 'errors' ? `${prefix}/errors/${bundleId}/` : (front.urlPath ?? `${prefix}${notePrefix}/${slug}/`)
   const urlPathFault = urlPathProblem(urlPath)
-  if (urlPathFault) throw new Error(`${file.file}: urlPath ${urlPath} ${urlPathFault}`)
+  if (urlPathFault) throw new PageInputError(`${file.file}: urlPath ${urlPath} ${urlPathFault}`)
   const status = front.status ?? 'published'
-  if (!STATES.includes(status)) throw new Error(`${file.file}: status ${status} is not one of ${STATES.join(', ')}`)
+  if (!STATES.includes(status))
+    throw new PageInputError(`${file.file}: status ${status} is not one of ${STATES.join(', ')}`)
 
   const problems: Omit<Problem, 'page'>[] = front.faults.map(({ message, field }) => {
     const line = fieldLine(source, field, schema.aliases)
@@ -289,7 +294,7 @@ export async function parsePage(
       htmlFields[key] = await fieldTemplate.render(data)
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
-      throw new Error(`${file.file}: the field ${key}: ${message}`, { cause: error })
+      throw new PageInputError(`${file.file}: the field ${key}: ${message}`, { cause: error })
     }
   }
 

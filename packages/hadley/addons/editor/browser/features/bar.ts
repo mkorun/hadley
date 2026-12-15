@@ -5,6 +5,7 @@ import { el } from '../core/dom.ts'
 import { icon } from '../core/icons.ts'
 import { state, isEditMode } from '../core/state.ts'
 import { LANG, LANG_KEY, LANG_NAMES, LANGS, T, type Lang } from '../core/texts.ts'
+import { reload } from '../refresh/reload.ts'
 
 const STORAGE_KEY = 'hadley-edit-mode'
 
@@ -26,7 +27,7 @@ export interface Bar {
 }
 
 /** The bar, in the body; `leave` runs when edit mode turns off, `changed` after each switch. */
-export function bar(on: { leave(): void; changed(): void }): Bar {
+export function bar(on: { leave(finish: () => void): void; changed(): void }): Bar {
   try {
     if (sessionStorage.getItem(STORAGE_KEY)) document.body.classList.add('hadley-edit-mode')
   } catch {
@@ -52,7 +53,6 @@ export function bar(on: { leave(): void; changed(): void }): Bar {
       document.body.classList.add('hadley-edit-mode')
     } else {
       document.body.classList.remove('hadley-edit-mode')
-      on.leave()
     }
     try {
       if (turnOn) sessionStorage.setItem(STORAGE_KEY, '1')
@@ -63,7 +63,10 @@ export function bar(on: { leave(): void; changed(): void }): Bar {
     draw()
     on.changed()
   }
-  toggle.addEventListener('click', () => setEditMode(!isEditMode()))
+  toggle.addEventListener('click', () => {
+    if (isEditMode()) on.leave(() => setEditMode(false))
+    else setEditMode(true)
+  })
 
   const devBar = el('div')
   devBar.id = 'hadley-dev-bar'
@@ -95,7 +98,7 @@ export function bar(on: { leave(): void; changed(): void }): Bar {
     } catch {
       return showMenu(false)
     }
-    location.reload()
+    reload()
   }
   for (const lang of LANGS) {
     const item = el('button')

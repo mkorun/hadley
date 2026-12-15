@@ -4,80 +4,64 @@ import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { deflateSync, crc32 } from 'node:zlib'
-import { createHash } from 'node:crypto'
 import { Readable } from 'node:stream'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { blockIdMap, pageHeads } from '../blocks.ts'
+import { buildPages, hash, mockReq, mockRes, STALE, WOULD_NOT_PUBLISH } from './requests.ts'
 import { bundleFileNames, bundleFiles, serveBundleFile } from '../bundle.ts'
-import { blankLinesOnce, handleDelete, handleGet, handleMerge, handleMove, handlePatch } from '../edits.ts'
+import { handleDelete, handleGet, handleMerge, handleMove, handlePatch } from '../edits.ts'
+import { siteHistory, startHistory } from '../history.ts'
 import { readBody } from '../http.ts'
-import { oneAtATime } from '../plugin.ts'
+import { blankLinesOnce } from '../operations.ts'
 import { addOnce, handleUpload, pictureName, wroteItself } from '../upload.ts'
-import { registerPageBlocks } from '../renderer.ts'
+import { buildWithEditor } from '../index.ts'
+import { oneAtATime } from '../write.ts'
 import { parseDocument, type BlockToken } from '../../../case/index.ts'
 import loadSite from '../../../lib/load-site.ts'
-import { renderContent } from '../../../lib/render-content.ts'
 import { locatedPhoto } from '../../../lib/tests/located-photo.ts'
 import sharp from 'sharp'
-
-// ─── Helpers ──────────────────────────────────────────────────────────────────
-
-const hash = (s: string) => createHash('sha256').update(s).digest('hex')
-
-function mockReq(
-  method: string,
-  url: string,
-  body: string | Buffer = '',
-  headers: Record<string, string> = {},
-): IncomingMessage {
-  const r = new Readable({ read() {} }) as unknown as IncomingMessage
-  ;(r as any).method = method
-  ;(r as any).url = url
-  ;(r as any).headers = { ...headers }
-  process.nextTick(() => {
-    ;(r as any).emit('data', typeof body === 'string' ? Buffer.from(body, 'utf-8') : body)
-    ;(r as any).emit('end')
-  })
-  return r
-}
-
-function mockRes(): ServerResponse & { body: string; headersSent: boolean } {
-  const res: any = {
-    statusCode: 200,
-    body: '',
-    headersSent: false,
-    _headers: {} as Record<string, string>,
-    setHeader(k: string, v: string) {
-      this._headers[k] = v
-    },
-    end(s: string) {
-      this.body = s
-      this.headersSent = true
-    },
-  }
-  return res
-}
 
 // ─── Test file ─────────────────────────────────────────────────────────────────
 
 let tmpDir: string
 let tmpFile: string
 
+/** A publish check for a file that is a page of no site: what Markanto says of its text. */
+const parserSays = async (_file: string, source: string) => ({
+  builds: true,
+  reasons: (parseDocument(source, {}).parseErrors ?? []).map((error) => error.message),
+})
+
 beforeEach(async () => {
   blockIdMap.clear()
   tmpDir = await mkdtemp(join(tmpdir(), 'hadley-editor-test-'))
   tmpFile = join(tmpDir, 'test.md')
+  // every change keeps its versions (write.ts), and is written by the rule (rule.ts)
+  startHistory(tmpDir)
+  await buildWithEditor(async ({ pageCheckHook }) => pageCheckHook(parserSays))
 })
 
 afterEach(async () => {
+  // what the history still writes, before its directory goes
+  await siteHistory().list(tmpFile)
   await rm(tmpDir, { recursive: true, force: true })
   blockIdMap.clear()
 })
 
-function registerMarkantoBlocks(content: string): string[] {
+async function registerDocument(content: string, file = tmpFile) {
   const doc = parseDocument(content, {})
-  const getBlockId = registerPageBlocks(doc, content, tmpFile)
-  return doc.blocks.map((block) => getBlockId(block.start!)!)
+  let ids: string[] = []
+  await buildWithEditor(async ({ blockEditorHook, pageCheckHook, pageWrittenHook }) => {
+    const page = {
+      ...(doc.metadata.title !== undefined ? { title: doc.metadata.title } : {}),
+      ...(doc.metadata.subtitle !== undefined ? { subtitle: doc.metadata.subtitle } : {}),
+    }
+    const id = blockEditorHook(doc, file, content, page)
+    ids = doc.blocks.map((block) => id(block.start!)!)
+    pageCheckHook(parserSays)
+    pageWrittenHook({ file, urlPath: '/a/' })
+  })
+  return ids
 }
 
 function parseBlocks(content: string): BlockToken[] {
@@ -106,7 +90,7 @@ describe('Markanto editor round trip', () => {
     it(`GET/PATCH keeps ${name} and its neighbours`, async () => {
       const content = `Davor.\n\n${original}\n\nDanach.\n`
       await writeFile(tmpFile, content, 'utf-8')
-      const [, id] = registerMarkantoBlocks(content)
+      const [, id] = await registerDocument(content)
 
       const getRes = mockRes()
       await handleGet(mockReq('GET', `/__hadley/block/${id}`), getRes)
@@ -131,7 +115,7 @@ describe('Markanto editor round trip', () => {
   it('writes one blank line between the parts of a block and none at its start, but keeps a code fence as it is', async () => {
     const content = 'Davor.\n\nBody.\n\nDanach.\n'
     await writeFile(tmpFile, content, 'utf-8')
-    const [, id] = registerMarkantoBlocks(content)
+    const [, id] = await registerDocument(content)
     const newText = '\n\nBody.\n\n\nA new paragraph.\n\n```\na\n\n\nb\n```\n\n\n'
     const patchRes = mockRes()
     await handlePatch(
@@ -155,7 +139,7 @@ describe('Markanto editor round trip', () => {
   it('takes a write only as application/json, not a type that merely names it', async () => {
     const content = 'Davor.\n\nBody.\n'
     await writeFile(tmpFile, content, 'utf-8')
-    const [, id] = registerMarkantoBlocks(content)
+    const [, id] = await registerDocument(content)
     for (const type of ['text/plain; x=application/json', 'text/plain;application/json', 'application/jsonx']) {
       const res = mockRes()
       await handlePatch(
@@ -185,7 +169,7 @@ describe('Markanto editor round trip', () => {
     it(`GET/PATCH keeps ${name} and its neighbours in a file with CRLF`, async () => {
       const content = crlf(`---\ntitle: T\n---\n\nDavor.\n\n${original}\n\nDanach.\n`)
       await writeFile(tmpFile, content, 'utf-8')
-      const [, id] = registerMarkantoBlocks(content)
+      const [, id] = await registerDocument(content)
 
       const getRes = mockRes()
       await handleGet(mockReq('GET', `/__hadley/block/${id}`), getRes)
@@ -200,17 +184,17 @@ describe('Markanto editor round trip', () => {
   it('deletes, moves and merges blocks of a file with CRLF, and keeps its line ends', async () => {
     const start = crlf('Eins.\n\nZwei.\n\nDrei.\n')
     await writeFile(tmpFile, start, 'utf-8')
-    let ids = registerMarkantoBlocks(start)
+    let ids = await registerDocument(start)
     assert.equal(await post(handleMove, '/__hadley/move', { blockId: ids[0], direction: 'down' }), 200)
     const moved = await readFile(tmpFile, 'utf8')
     assert.equal(moved, crlf('Zwei.\n\nEins.\n\nDrei.\n'))
 
-    ids = registerMarkantoBlocks(moved)
+    ids = await registerDocument(moved)
     assert.equal(await post(handleMerge, '/__hadley/merge', { blockId: ids[1], direction: 'down' }), 200)
     const merged = await readFile(tmpFile, 'utf8')
     assert.equal(merged, crlf('Zwei.\n\nEins.\nDrei.\n'))
 
-    ids = registerMarkantoBlocks(merged)
+    ids = await registerDocument(merged)
     assert.equal(await post(handleDelete, '/__hadley/delete', { blockId: ids[0] }), 200)
     assert.equal(await readFile(tmpFile, 'utf8'), crlf('Eins.\nDrei.\n'))
   })
@@ -222,7 +206,7 @@ describe('Markanto editor round trip', () => {
       [crlf('One.\n\nTwo.'), crlf('Two.\n\nOne.\n')],
     ]) {
       await writeFile(tmpFile, content!, 'utf-8')
-      const [one] = registerMarkantoBlocks(content!)
+      const [one] = await registerDocument(content!)
       assert.equal(await post(handleMove, '/__hadley/move', { blockId: one, direction: 'down' }), 200)
       const written = await readFile(tmpFile, 'utf8')
       assert.equal(written, expected)
@@ -234,7 +218,7 @@ describe('Markanto editor round trip', () => {
   it('refuses a text with a lone carriage return', async () => {
     for (const content of ['Davor.\n\nBody.\n', crlf('Davor.\n\nBody.\n')]) {
       await writeFile(tmpFile, content, 'utf-8')
-      const [, id] = registerMarkantoBlocks(content)
+      const [, id] = await registerDocument(content)
       for (const newText of ['one\r', 'one\rtwo', '\rone'])
         assert.equal(await post(handlePatch, '/__hadley/patch', { blockId: id, newText }), 422)
       assert.equal(await readFile(tmpFile, 'utf8'), content)
@@ -247,7 +231,7 @@ describe('Markanto editor round trip', () => {
       [crlf('Davor.\n\nBody.\n'), crlf('Davor.\n\nZeile eins\nZeile zwei\n')],
     ]) {
       await writeFile(tmpFile, content!, 'utf-8')
-      const [, id] = registerMarkantoBlocks(content!)
+      const [, id] = await registerDocument(content!)
       assert.equal(
         await post(handlePatch, '/__hadley/patch', { blockId: id, newText: 'Zeile eins\r\nZeile zwei' }),
         200,
@@ -267,7 +251,7 @@ describe('Markanto editor round trip', () => {
       ['Davor.\n\nBo\rdy.\n', lone],
     ] as const) {
       await writeFile(tmpFile, content, 'utf-8')
-      const [id] = registerMarkantoBlocks(content)
+      const [id] = await registerDocument(content)
       const getRes = mockRes()
       await handleGet(mockReq('GET', `/__hadley/block/${id}`), getRes)
       assert.equal(getRes.statusCode, 422)
@@ -288,7 +272,7 @@ describe('Markanto editor round trip', () => {
   it('GET/PATCH keeps the last block of a file without a final newline whole', async () => {
     const content = 'Davor.\n\nLetztes Zeichen.'
     await writeFile(tmpFile, content, 'utf-8')
-    const [, id] = registerMarkantoBlocks(content)
+    const [, id] = await registerDocument(content)
     const getRes = mockRes()
     await handleGet(mockReq('GET', `/__hadley/block/${id}`), getRes)
     assert.equal(JSON.parse(getRes.body).text, 'Letztes Zeichen.')
@@ -314,7 +298,7 @@ describe('Markanto editor round trip', () => {
       await writeFile(tmpFile, content, 'utf-8')
       const blocks = parseBlocks(content)
       const commentIndex = blocks.findIndex((block) => (block as { type: string }).type === 'commentBlock')
-      const ids = registerMarkantoBlocks(content)
+      const ids = await registerDocument(content)
       const id = ids[commentIndex]!
       const raw = content.slice(blocks[commentIndex]!.start!, blocks[commentIndex]!.end! - 1)
 
@@ -337,7 +321,7 @@ describe('Markanto editor round trip', () => {
   it('splices a multi-line comment PATCH exactly and leaves both neighbours untouched', async () => {
     const content = 'Davor.\n\n<!--\na\nb\n-->\n\nDanach.\n'
     await writeFile(tmpFile, content, 'utf-8')
-    const [, id] = registerMarkantoBlocks(content)
+    const [, id] = await registerDocument(content)
     const res = mockRes()
     await handlePatch(
       mockReq('POST', '/__hadley/patch', JSON.stringify({ blockId: id, newText: '<!--\nneu\nmehrzeilig\n-->' }), {
@@ -352,7 +336,7 @@ describe('Markanto editor round trip', () => {
   it('moves a paragraph and a comment in both directions without losing text', async () => {
     let content = 'Eins.\n\n<!-- intern -->\n\nDrei.\n'
     await writeFile(tmpFile, content, 'utf-8')
-    let ids = registerMarkantoBlocks(content)
+    let ids = await registerDocument(content)
     let res = mockRes()
     await handleMove(
       mockReq('POST', '/__hadley/move', JSON.stringify({ blockId: ids[0], direction: 'down' }), {
@@ -363,7 +347,7 @@ describe('Markanto editor round trip', () => {
     assert.equal(await readFile(tmpFile, 'utf8'), '<!-- intern -->\n\nEins.\n\nDrei.\n')
 
     content = await readFile(tmpFile, 'utf8')
-    ids = registerMarkantoBlocks(content)
+    ids = await registerDocument(content)
     res = mockRes()
     await handleMove(
       mockReq('POST', '/__hadley/move', JSON.stringify({ blockId: ids[0], direction: 'down' }), {
@@ -377,7 +361,7 @@ describe('Markanto editor round trip', () => {
   it('deleting a comment or its paragraph neighbour keeps the other text byte for byte', async () => {
     let content = 'Davor.\n\n<!-- intern -->\n\nDanach.\n'
     await writeFile(tmpFile, content, 'utf-8')
-    let ids = registerMarkantoBlocks(content)
+    let ids = await registerDocument(content)
     let res = mockRes()
     await handleDelete(
       mockReq('POST', '/__hadley/delete', JSON.stringify({ blockId: ids[1] }), { 'content-type': 'application/json' }),
@@ -387,7 +371,7 @@ describe('Markanto editor round trip', () => {
 
     content = 'Davor.\n\n<!-- intern -->\n\nDanach.\n'
     await writeFile(tmpFile, content, 'utf-8')
-    ids = registerMarkantoBlocks(content)
+    ids = await registerDocument(content)
     res = mockRes()
     await handleDelete(
       mockReq('POST', '/__hadley/delete', JSON.stringify({ blockId: ids[0] }), { 'content-type': 'application/json' }),
@@ -399,7 +383,7 @@ describe('Markanto editor round trip', () => {
   it('refuses to merge a comment, which is not a text block', async () => {
     const content = '<!-- intern -->\n\nAbsatz.\n'
     await writeFile(tmpFile, content, 'utf-8')
-    const [id] = registerMarkantoBlocks(content)
+    const [id] = await registerDocument(content)
     const res = mockRes()
     await handleMerge(
       mockReq('POST', '/__hadley/merge', JSON.stringify({ blockId: id, direction: 'down' }), {
@@ -414,7 +398,7 @@ describe('Markanto editor round trip', () => {
   it('swap, merge and delete work with Markanto offsets', async () => {
     let content = 'Eins.\n\nZwei.\n\nDrei.\n'
     await writeFile(tmpFile, content, 'utf-8')
-    let ids = registerMarkantoBlocks(content)
+    let ids = await registerDocument(content)
     let res = mockRes()
     await handleMove(
       mockReq('POST', '/__hadley/move', JSON.stringify({ blockId: ids[1], direction: 'up' }), {
@@ -425,7 +409,7 @@ describe('Markanto editor round trip', () => {
     assert.equal(await readFile(tmpFile, 'utf8'), 'Zwei.\n\nEins.\n\nDrei.\n')
 
     content = await readFile(tmpFile, 'utf8')
-    ids = registerMarkantoBlocks(content)
+    ids = await registerDocument(content)
     res = mockRes()
     await handleMerge(
       mockReq('POST', '/__hadley/merge', JSON.stringify({ blockId: ids[0], direction: 'down' }), {
@@ -436,7 +420,7 @@ describe('Markanto editor round trip', () => {
     assert.equal(await readFile(tmpFile, 'utf8'), 'Zwei.\nEins.\n\nDrei.\n')
 
     content = await readFile(tmpFile, 'utf8')
-    ids = registerMarkantoBlocks(content)
+    ids = await registerDocument(content)
     res = mockRes()
     await handleDelete(
       mockReq('POST', '/__hadley/delete', JSON.stringify({ blockId: ids[1] }), { 'content-type': 'application/json' }),
@@ -467,7 +451,7 @@ describe('GET /__hadley/block/:blockId', () => {
         filePath: tmpFile,
         start: b.start,
         end: b.end!,
-        fileHashAtRender: hash(content),
+        revision: hash(content),
         options: {},
       })
     }
@@ -479,23 +463,23 @@ describe('GET /__hadley/block/:blockId', () => {
     await handleGet(req, res)
 
     assert.equal(res.statusCode, 200)
-    const parsed = JSON.parse(res.body)
-    assert.equal(parsed.text, 'Zweiter Absatz.')
+    // with the revision of the file the block was read at, which a change of it names
+    assert.deepEqual(JSON.parse(res.body), { text: 'Zweiter Absatz.', revision: hash(content) })
   })
 
   // review 2026-10-29: opening took the changed file's hash as the baseline and kept the offsets of the old one, so
   // a save wrote over the wrong text
-  it('409 on opening a block of a file that changed since the page was rendered', async () => {
+  it('says that a block of a file that changed since the page was rendered is stale, opened or saved', async () => {
     for (const end of ['\n', '\r\n']) {
       const rendered = ['One.', '', 'Two.', '', 'Three.', ''].join(end)
       await writeFile(tmpFile, rendered, 'utf-8')
-      const [, two] = registerMarkantoBlocks(rendered)
+      const [, two] = await registerDocument(rendered)
       const changed = ['Two.', '', 'Three.', ''].join(end)
       await writeFile(tmpFile, changed, 'utf-8')
 
       const res = mockRes()
       await handleGet(mockReq('GET', `/__hadley/block/${two}`), res)
-      assert.equal(res.statusCode, 409)
+      assert.deepEqual([res.statusCode, JSON.parse(res.body)], [409, STALE])
       const patchRes = mockRes()
       await handlePatch(
         mockReq('POST', '/__hadley/patch', JSON.stringify({ blockId: two, newText: 'Changed.' }), {
@@ -503,16 +487,18 @@ describe('GET /__hadley/block/:blockId', () => {
         }),
         patchRes,
       )
-      assert.equal(patchRes.statusCode, 409)
+      assert.deepEqual([patchRes.statusCode, JSON.parse(patchRes.body)], [409, STALE])
       assert.equal(await readFile(tmpFile, 'utf8'), changed)
     }
   })
 
-  it('404 for an unknown blockId', async () => {
+  // decision 4 (2026-12-14): a block the server does not know was 404 here, and a changed file 409: an id comes from
+  // the file's revision, so both are a page that is shown no more
+  it('says the same of a block it does not know', async () => {
     const req = mockReq('GET', '/__hadley/block/nicht-vorhanden')
     const res = mockRes()
     await handleGet(req, res)
-    assert.equal(res.statusCode, 404)
+    assert.deepEqual([res.statusCode, JSON.parse(res.body)], [409, STALE])
   })
 })
 
@@ -530,7 +516,7 @@ describe('POST /__hadley/patch', () => {
       filePath: tmpFile,
       start: second.start!,
       end: second.end!,
-      fileHashAtRender: hash(content),
+      revision: hash(content),
       options: {},
     })
 
@@ -540,28 +526,35 @@ describe('POST /__hadley/patch', () => {
     await handlePatch(req, res)
 
     assert.equal(res.statusCode, 200)
-    assert.deepEqual(JSON.parse(res.body), { ok: true })
-
     const written = await readFile(tmpFile, 'utf8')
     assert.equal(written, 'Erster.\n\nNeuer Text.\n\nDritter.\n')
+    // with the file's new revision, which the next change is made on
+    assert.deepEqual(JSON.parse(res.body), { ok: true, revision: hash(written) })
   })
 
   // review 2026-10-29: two writes at once both passed the hash check, and the second wrote over the first
   it('takes two changes at once one after the other: the second meets a changed file', async () => {
     const content = 'Eins.\n\nZwei.\n'
     await writeFile(tmpFile, content, 'utf-8')
-    const [one, two] = registerMarkantoBlocks(content)
+    const [one, two] = await registerDocument(content)
     const patch = (blockId: string, newText: string) => {
       const res = mockRes()
-      // the mock sends its body at once; a real request holds it until it is read
       const body = JSON.stringify({ blockId, newText })
-      return oneAtATime(() =>
-        handlePatch(mockReq('POST', '/__hadley/patch', body, { 'content-type': 'application/json' }), res),
-      ).then(() => res.statusCode)
+      return handlePatch(mockReq('POST', '/__hadley/patch', body, { 'content-type': 'application/json' }), res).then(
+        () => res.statusCode,
+      )
     }
     const codes = await Promise.all([patch(one!, 'Erstens.'), patch(two!, 'Zweitens.')])
     assert.deepEqual(codes, [200, 409])
     assert.equal(await readFile(tmpFile, 'utf8'), 'Erstens.\n\nZwei.\n')
+  })
+
+  it('takes what waits its turn after a change that failed', async () => {
+    await assert.rejects(
+      oneAtATime(() => Promise.reject(new Error('failed'))),
+      /failed/,
+    )
+    assert.equal(await oneAtATime(async () => 'next'), 'next')
   })
 
   // review 2026-10-29: the writes wait for each other, so a body that never ended held every write after it
@@ -576,14 +569,34 @@ describe('POST /__hadley/patch', () => {
 
     const blockId = crypto.randomUUID()
     // Fill the map with a wrong hash
-    blockIdMap.set(blockId, { filePath: tmpFile, start: 0, end: 14, fileHashAtRender: 'falscher-hash', options: {} })
+    blockIdMap.set(blockId, { filePath: tmpFile, start: 0, end: 14, revision: 'falscher-hash', options: {} })
 
     const body = JSON.stringify({ blockId, newText: 'Neuer Inhalt.' })
     const req = mockReq('POST', '/__hadley/patch', body, { 'content-type': 'application/json' })
     const res = mockRes()
     await handlePatch(req, res)
 
-    assert.equal(res.statusCode, 409)
+    assert.deepEqual([res.statusCode, JSON.parse(res.body)], [409, STALE])
+    assert.equal(await readFile(tmpFile, 'utf8'), content)
+  })
+
+  // decision 4 (2026-12-14): a change names the revision it was made on; one made on another than its block's is
+  // stale, and one that names none is no request
+  it('takes a change only on the revision its block was read at', async () => {
+    const content = 'Alter Inhalt.\n'
+    await writeFile(tmpFile, content, 'utf-8')
+    const [blockId] = await registerDocument(content)
+    const patch = async (revision: unknown) => {
+      const res = mockRes()
+      const body = JSON.stringify({ blockId, newText: 'Neuer Inhalt.', revision })
+      await handlePatch(mockReq('POST', '/__hadley/patch', body, { 'content-type': 'application/json' }), res)
+      return [res.statusCode, JSON.parse(res.body)]
+    }
+    assert.deepEqual(await patch(hash('another text')), [409, STALE])
+    assert.deepEqual(await patch(null), [400, { error: 'revision missing or not a string' }])
+    assert.deepEqual(await patch(7), [400, { error: 'revision missing or not a string' }])
+    assert.equal(await readFile(tmpFile, 'utf8'), content)
+    assert.equal((await patch(hash(content)))[0], 200)
   })
 
   it('422 for broken Markdown after the patch — the file stays unchanged', async () => {
@@ -595,7 +608,7 @@ describe('POST /__hadley/patch', () => {
       filePath: tmpFile,
       start: block.start!,
       end: block.end!,
-      fileHashAtRender: hash(content),
+      revision: hash(content),
       options: {},
     })
 
@@ -607,16 +620,16 @@ describe('POST /__hadley/patch', () => {
 
     assert.equal(res.statusCode, 422)
     assert.equal(await readFile(tmpFile, 'utf8'), content)
-    const body = JSON.parse(res.body)
-    assert.equal(body.errors.length, 1)
-    assert.equal(body.errors[0].local, true)
+    // the rule's message, then what the build says of the page after the change
+    const [first, ...reasons] = JSON.parse(res.body).error.split('\n')
+    assert.equal(first, WOULD_NOT_PUBLISH)
+    assert.equal(reasons.length, 1)
   })
 
-  it('200 despite an existing error in ANOTHER block — the edit itself is clean', async () => {
+  it('200 despite an existing error in ANOTHER block — the page could not publish before either', async () => {
     // The broken <m> wrapper stays confined to its own block (it swallows none of the
     // blocks after it) — "Absatz drei." stays a block of its own that can be edited.
-    // The edit is to "Absatz eins.", not to the broken block — since it was relaxed,
-    // the gate blocks only on errors in the edited block.
+    // The page fails its publish check before the edit and after it: the edit is saved, and says so.
     const content = 'Absatz eins.\n\n<m>kaputt\n\nAbsatz drei.\n'
     await writeFile(tmpFile, content, 'utf-8')
     const [first] = parseBlocks(content)
@@ -625,7 +638,7 @@ describe('POST /__hadley/patch', () => {
       filePath: tmpFile,
       start: first.start!,
       end: first.end!,
-      fileHashAtRender: hash(content),
+      revision: hash(content),
       options: {},
     })
 
@@ -636,10 +649,13 @@ describe('POST /__hadley/patch', () => {
     await handlePatch(req, res)
 
     assert.equal(res.statusCode, 200)
-    assert.equal(await readFile(tmpFile, 'utf8'), 'Absatz eins geändert.\n\n<m>kaputt\n\nAbsatz drei.\n')
+    const written = 'Absatz eins geändert.\n\n<m>kaputt\n\nAbsatz drei.\n'
+    assert.equal(await readFile(tmpFile, 'utf8'), written)
+    const unpublishable = ['unclosed metadata wrapper']
+    assert.deepEqual(JSON.parse(res.body), { ok: true, revision: hash(written), unpublishable })
   })
 
-  it('422 marks an error in the edited block itself as local — and still blocks', async () => {
+  it('422 for an error the edit brings into a page that had none, with what the build says', async () => {
     const content = 'Absatz eins.\n\nAbsatz zwei.\n'
     await writeFile(tmpFile, content, 'utf-8')
     const [first] = parseBlocks(content)
@@ -648,7 +664,7 @@ describe('POST /__hadley/patch', () => {
       filePath: tmpFile,
       start: first.start!,
       end: first.end!,
-      fileHashAtRender: hash(content),
+      revision: hash(content),
       options: {},
     })
 
@@ -660,10 +676,7 @@ describe('POST /__hadley/patch', () => {
 
     assert.equal(res.statusCode, 422)
     assert.equal(await readFile(tmpFile, 'utf8'), content)
-    const body = JSON.parse(res.body)
-    assert.equal(body.errors.length, 1)
-    assert.equal(body.errors[0].message, 'unclosed metadata wrapper')
-    assert.equal(body.errors[0].local, true)
+    assert.deepEqual(JSON.parse(res.body), { error: `${WOULD_NOT_PUBLISH}\nunclosed metadata wrapper` })
   })
 
   it('normalizes a trailing \\n in newText', async () => {
@@ -675,7 +688,7 @@ describe('POST /__hadley/patch', () => {
       filePath: tmpFile,
       start: block.start!,
       end: block.end!,
-      fileHashAtRender: hash(content),
+      revision: hash(content),
       options: {},
     })
 
@@ -692,12 +705,12 @@ describe('POST /__hadley/patch', () => {
     assert.equal(await readFile(tmpFile, 'utf-8'), 'Neu.\n')
   })
 
-  it('404 for an unknown blockId', async () => {
+  it('says of an unknown blockId that it is stale', async () => {
     const body = JSON.stringify({ blockId: 'ghost', newText: 'Text.' })
     const req = mockReq('POST', '/__hadley/patch', body, { 'content-type': 'application/json' })
     const res = mockRes()
     await handlePatch(req, res)
-    assert.equal(res.statusCode, 404)
+    assert.deepEqual([res.statusCode, JSON.parse(res.body)], [409, STALE])
   })
 
   it('400 when newText is not a string', async () => {
@@ -724,32 +737,6 @@ describe('POST /__hadley/patch', () => {
   })
 })
 
-// ─── Patch formula ────────────────────────────────────────────────────────────
-
-describe('patch formula', () => {
-  it('replaces a block in the middle of the document', () => {
-    const content = 'Erster.\n\nAlter Text.\n\nDritter.\n'
-    const blocks = parseBlocks(content)
-    const second = blocks[1]
-    const patched = content.slice(0, second.start!) + 'Neuer Text.' + '\n' + content.slice(second.end!)
-    assert.equal(patched, 'Erster.\n\nNeuer Text.\n\nDritter.\n')
-  })
-
-  it('replaces the first block', () => {
-    const content = 'Erster.\n\nZweiter.\n'
-    const [first] = parseBlocks(content)
-    const patched = content.slice(0, first.start!) + 'Ersetzt.' + '\n' + content.slice(first.end!)
-    assert.equal(patched, 'Ersetzt.\n\nZweiter.\n')
-  })
-
-  it('replaces the last block', () => {
-    const content = 'Erster.\n\nLetzter.\n'
-    const [, last] = parseBlocks(content)
-    const patched = content.slice(0, last.start!) + 'Neu.' + '\n' + content.slice(last.end!)
-    assert.equal(patched, 'Erster.\n\nNeu.\n')
-  })
-})
-
 // ─── POST /__hadley/delete ─────────────────────────────────────────────────────
 
 describe('POST /__hadley/delete', () => {
@@ -762,7 +749,7 @@ describe('POST /__hadley/delete', () => {
       filePath: tmpFile,
       start: block.start!,
       end: block.end!,
-      fileHashAtRender: hash(content),
+      revision: hash(content),
       options: {},
     })
     return id
@@ -841,7 +828,7 @@ describe('POST /__hadley/delete', () => {
   it('409 on a hash mismatch', async () => {
     const content = 'Original.\n'
     const id = await setupBlock(content, 0)
-    blockIdMap.get(id)!.fileHashAtRender = hash('anderer Inhalt')
+    blockIdMap.get(id)!.revision = hash('anderer Inhalt')
 
     const req = mockReq('POST', '/__hadley/delete', JSON.stringify({ blockId: id }), {
       'content-type': 'application/json',
@@ -853,7 +840,7 @@ describe('POST /__hadley/delete', () => {
     assert.equal(res.statusCode, 409)
   })
 
-  it('404 for an unknown blockId', async () => {
+  it('says of an unknown blockId that it is stale', async () => {
     const req = mockReq('POST', '/__hadley/delete', JSON.stringify({ blockId: 'unbekannt' }), {
       'content-type': 'application/json',
     })
@@ -861,7 +848,7 @@ describe('POST /__hadley/delete', () => {
 
     await handleDelete(req, res)
 
-    assert.equal(res.statusCode, 404)
+    assert.deepEqual([res.statusCode, JSON.parse(res.body)], [409, STALE])
   })
 
   it('415 for a wrong Content-Type', async () => {
@@ -892,7 +879,7 @@ describe('POST /__hadley/move', () => {
     const h = hash(content)
     return blocks.map((b) => {
       const id = crypto.randomUUID()
-      blockIdMap.set(id, { filePath: tmpFile, start: b.start!, end: b.end!, fileHashAtRender: h, options: {} })
+      blockIdMap.set(id, { filePath: tmpFile, start: b.start!, end: b.end!, revision: h, options: {} })
       return id
     })
   }
@@ -971,7 +958,7 @@ describe('POST /__hadley/move', () => {
 
   it('409 — hash mismatch', async () => {
     const [id0] = await setupBlocks('Erster.\n\nZweiter.\n')
-    blockIdMap.get(id0)!.fileHashAtRender = hash('anderer Inhalt')
+    blockIdMap.get(id0)!.revision = hash('anderer Inhalt')
     const req = mockReq('POST', '/__hadley/move', JSON.stringify({ blockId: id0, direction: 'down' }), {
       'content-type': 'application/json',
     })
@@ -980,13 +967,13 @@ describe('POST /__hadley/move', () => {
     assert.equal(res.statusCode, 409)
   })
 
-  it('404 — unknown blockId', async () => {
+  it('says of an unknown blockId that it is stale', async () => {
     const req = mockReq('POST', '/__hadley/move', JSON.stringify({ blockId: 'x', direction: 'up' }), {
       'content-type': 'application/json',
     })
     const res = mockRes()
     await handleMove(req, res)
-    assert.equal(res.statusCode, 404)
+    assert.deepEqual([res.statusCode, JSON.parse(res.body)], [409, STALE])
   })
 })
 
@@ -1003,7 +990,7 @@ describe('POST /__hadley/merge', () => {
         filePath: tmpFile,
         start: b.start!,
         end: b.end!,
-        fileHashAtRender: h,
+        revision: h,
         options: {},
         isParagraph: b.type === 'paragraph',
       })
@@ -1064,7 +1051,7 @@ describe('POST /__hadley/merge', () => {
         filePath: tmpFile,
         start: b.start!,
         end: b.end!,
-        fileHashAtRender: h,
+        revision: h,
         options: {},
         isParagraph: b.type === 'paragraph',
       })
@@ -1091,7 +1078,7 @@ describe('POST /__hadley/merge', () => {
         filePath: tmpFile,
         start: b.start!,
         end: b.end!,
-        fileHashAtRender: h,
+        revision: h,
         options: {},
         isParagraph: b.type === 'paragraph',
       })
@@ -1129,7 +1116,7 @@ describe('POST /__hadley/merge', () => {
 
   it('409 — hash mismatch', async () => {
     const [id0] = await setupParagraphs('Erster.\n\nZweiter.\n')
-    blockIdMap.get(id0)!.fileHashAtRender = hash('anderer Inhalt')
+    blockIdMap.get(id0)!.revision = hash('anderer Inhalt')
     const req = mockReq('POST', '/__hadley/merge', JSON.stringify({ blockId: id0, direction: 'down' }), {
       'content-type': 'application/json',
     })
@@ -1138,13 +1125,13 @@ describe('POST /__hadley/merge', () => {
     assert.equal(res.statusCode, 409)
   })
 
-  it('404 — unknown blockId', async () => {
+  it('says of an unknown blockId that it is stale', async () => {
     const req = mockReq('POST', '/__hadley/merge', JSON.stringify({ blockId: 'x', direction: 'down' }), {
       'content-type': 'application/json',
     })
     const res = mockRes()
     await handleMerge(req, res)
-    assert.equal(res.statusCode, 404)
+    assert.deepEqual([res.statusCode, JSON.parse(res.body)], [409, STALE])
   })
 
   it('415 for a wrong Content-Type', async () => {
@@ -1157,32 +1144,14 @@ describe('POST /__hadley/merge', () => {
   })
 })
 
-// ─── registerPageBlocks + blockIdMap ──────────────────────────────────────────
-
-describe('registerPageBlocks', () => {
-  it('registers the blocks and returns a getBlockId that matches them', () => {
-    const rawDoc = '---\ntitle: T\n---\n\nAbsatz eins.\n\nAbsatz zwei.\n'
-    const doc = parseDocument(rawDoc, {})
-
-    const getBlockId = registerPageBlocks(doc, rawDoc, '/fake/path.md')
-
-    assert.equal(blockIdMap.size, 2)
-    for (const block of doc.blocks) {
-      const id = getBlockId(block.start!)
-      assert.equal(typeof id, 'string')
-      assert.equal(blockIdMap.has(id!), true)
-    }
-  })
-
-  it('drops the old entries of the same file on a rebuild', () => {
-    const rawDoc = 'Absatz.\n'
-    const doc = parseDocument(rawDoc, {})
-    registerPageBlocks(doc, rawDoc, '/fake/a.md')
-    const firstSize = blockIdMap.size
-
-    registerPageBlocks(doc, rawDoc, '/fake/a.md')
-    assert.equal(blockIdMap.size, firstSize) // no duplicates
-  })
+it('derives distinct ids for equal blocks and keeps them over a rebuild of the same file', async () => {
+  const source = 'One.\n\nOne.\n'
+  const ids = await registerDocument(source)
+  assert.equal(new Set(ids).size, 2)
+  assert.deepEqual(await registerDocument(source), ids)
+  const other = await registerDocument(source, join(tmpDir, 'other.md'))
+  assert.equal(new Set([...ids, ...other]).size, 4)
+  for (const id of ids) assert.equal(blockIdMap.has(id), false)
 })
 
 it('reads split UTF-8 bytes as one body and refuses malformed UTF-8', async () => {
@@ -1204,20 +1173,15 @@ it('reads split UTF-8 bytes as one body and refuses malformed UTF-8', async () =
 describe('the head of a page', () => {
   const post = (url: string, body: unknown) =>
     mockReq('POST', url, JSON.stringify(body), { 'content-type': 'application/json' })
-  const register = (content: string) => {
-    const doc = parseDocument(content, {})
-    registerPageBlocks(doc, content, tmpFile, {
-      urlPath: '/a/',
-      ...(doc.metadata.title !== undefined ? { title: doc.metadata.title } : {}),
-      ...(doc.metadata.subtitle !== undefined ? { subtitle: doc.metadata.subtitle } : {}),
-    })
+  const register = async (content: string) => {
+    await registerDocument(content)
     return pageHeads.get('/a/')!
   }
 
   it('edits the title and subtitle the text gives as their lines, and never moves, merges or deletes them', async () => {
     const content = '---\ndescription: D\n---\n# Titel\n__Untertitel__\n\nEins.\n\nZwei.\n'
     await writeFile(tmpFile, content, 'utf-8')
-    const heads = register(content)
+    const heads = await register(content)
     assert.equal(heads.title?.from, 'text')
     assert.equal(heads.subtitle?.from, 'text')
     const frontMatter = mockRes()
@@ -1253,13 +1217,13 @@ describe('the head of a page', () => {
   it('keeps a title or subtitle the text gives as one (review 2026-11-05)', async () => {
     const content = '---\ndescription: D\n---\n# Titel\n__Untertitel__\n\nEins.\n'
     await writeFile(tmpFile, content, 'utf-8')
-    let heads = register(content)
+    let heads = await register(content)
     // `__` inside closes the subtitle early: the line would be a paragraph, which could then be deleted
     const early = mockRes()
     await handlePatch(post('/__hadley/patch', { blockId: heads.subtitle!.id, newText: 'one__ two __three' }), early)
     assert.equal(early.statusCode, 422)
     // a front matter that gives a subtitle would take the place of the one in the text
-    heads = register(content)
+    heads = await register(content)
     const taken = mockRes()
     await handlePatch(
       post('/__hadley/patch', { blockId: heads.frontMatter!.id, newText: 'description: D\nsubtitle: Replacement' }),
@@ -1272,7 +1236,7 @@ describe('the head of a page', () => {
   it('saves a front matter unchanged as it was, blank lines of a block scalar included (review 2026-11-05)', async () => {
     const content = '---\nnote: |\n  one\n\n\n  two\n---\nText.\n'
     await writeFile(tmpFile, content, 'utf-8')
-    const heads = register(content)
+    const heads = await register(content)
     const getRes = mockRes()
     await handleGet(mockReq('GET', `/__hadley/block/${heads.frontMatter!.id}`), getRes)
     const patch = mockRes()
@@ -1287,7 +1251,7 @@ describe('the head of a page', () => {
   it('edits a title the front matter gives as the front matter, and refuses one Lima does not read', async () => {
     const content = '---\ntitle: T\nsubtitle: S\n---\nText.\n'
     await writeFile(tmpFile, content, 'utf-8')
-    const heads = register(content)
+    const heads = await register(content)
     assert.equal(heads.title?.from, 'front matter')
     assert.equal(heads.title?.id, heads.subtitle?.id)
     const getRes = mockRes()
@@ -1322,10 +1286,10 @@ describe('the head of a page', () => {
       const content = shaped('---\ntitle: T\nnote: |\n  one\n---\n\nEins.\n\nZwei.\n')
       await writeFile(tmpFile, content, 'utf-8')
       const frontMatter = 'title: Neu\nnote: |\n  one\n  two'
-      const edited = await edit(register(content).frontMatter!.id, 'title: T\nnote: |\n  one', frontMatter)
+      const edited = await edit((await register(content)).frontMatter!.id, 'title: T\nnote: |\n  one', frontMatter)
       assert.equal(edited, shaped(`---\n${frontMatter}\n---\n\nEins.\n\nZwei.\n`))
       // a block after the front matter, which is longer now
-      register(edited)
+      await register(edited)
       const blocks = [...blockIdMap.entries()].filter(([, entry]) => entry.filePath === tmpFile && !entry.fixed)
       const [last] = blocks.sort(([, a], [, b]) => b.start - a.start)
       const written = await edit(last![0], 'Zwei.', 'Zwei, anders.')
@@ -1335,9 +1299,8 @@ describe('the head of a page', () => {
 })
 
 describe('a front matter, a byte order mark and the blocks below them', () => {
-  const register = (content: string) => {
-    const doc = parseDocument(content, {})
-    registerPageBlocks(doc, content, tmpFile, { urlPath: '/a/' })
+  const register = async (content: string) => {
+    await registerDocument(content)
     // the blocks of the text, in the order they stand
     const blocks = [...blockIdMap.entries()].filter(([, entry]) => entry.filePath === tmpFile && !entry.fixed)
     return {
@@ -1363,7 +1326,7 @@ describe('a front matter, a byte order mark and the blocks below them', () => {
     for (const head of ['---\nnote: Q\n---\n', '']) {
       const content = `${head}\uFEFF\uFEFFAlpha.\n\nBeta.\n`
       await writeFile(tmpFile, content, 'utf-8')
-      const [alpha, beta] = register(content).blocks
+      const [alpha, beta] = (await register(content)).blocks
       assert.equal(await get(alpha!), '\uFEFFAlpha.')
       assert.equal(await get(beta!), 'Beta.')
       const same = await patch(alpha!, '\uFEFFAlpha.')
@@ -1378,7 +1341,7 @@ describe('a front matter, a byte order mark and the blocks below them', () => {
   it('keeps a line of U+FEFF alone, which is no blank line', async () => {
     const content = '---\nnote: Q\n---\n\uFEFF\uFEFF\nAlpha.\n'
     await writeFile(tmpFile, content, 'utf-8')
-    const [block] = register(content).blocks
+    const [block] = (await register(content)).blocks
     assert.equal(await get(block!), '\uFEFF\nAlpha.')
     const edited = await patch(block!, '\uFEFF\nBeta.')
     assert.deepEqual([edited.status, edited.file], [200, '---\nnote: Q\n---\n\uFEFF\uFEFF\nBeta.\n'])
@@ -1392,7 +1355,7 @@ describe('a front matter, a byte order mark and the blocks below them', () => {
   it('leaves a line of other whitespace alone to Markanto, which refuses it', async () => {
     const content = 'Alpha.\n'
     await writeFile(tmpFile, content, 'utf-8')
-    const refused = await patch(register(content).blocks[0]!, 'Alpha.\n\n\u00A0\n\nBeta.')
+    const refused = await patch((await register(content)).blocks[0]!, 'Alpha.\n\n\u00A0\n\nBeta.')
     assert.deepEqual([refused.status, refused.file], [422, content])
     assert.match(refused.body.error, /paragraph line contains only Unicode whitespace/)
   })
@@ -1402,7 +1365,7 @@ describe('a front matter, a byte order mark and the blocks below them', () => {
   it('refuses a title of a U+FEFF alone, which is no title to the build', async () => {
     const content = '# T\n\nText.\n'
     await writeFile(tmpFile, content, 'utf-8')
-    register(content)
+    await register(content)
     const empty = await patch(pageHeads.get('/a/')!.title!.id, '\uFEFF')
     assert.deepEqual([empty.status, empty.file], [422, content])
     assert.equal(empty.body.error, 'A title or subtitle is not empty')
@@ -1414,60 +1377,59 @@ describe('a front matter, a byte order mark and the blocks below them', () => {
     const content = 'Text.\n\nMore.\n'
     await writeFile(tmpFile, content, 'utf-8')
     const deep = Array.from({ length: 200 }, (_, depth) => `${'  '.repeat(depth)}- x`).join('\n')
-    const refused = await patch(register(content).blocks[0]!, deep)
+    const refused = await patch((await register(content)).blocks[0]!, deep)
     assert.deepEqual([refused.status, refused.file], [422, content])
-    assert.match(refused.body.error, /^Parse error: the Markanto parser stopped at a resource limit \(/)
-    assert.deepEqual(
-      refused.body.errors.map((error: { local: boolean }) => error.local),
-      [true],
-    )
+    const [first, reason] = refused.body.error.split('\n')
+    assert.equal(first, WOULD_NOT_PUBLISH)
+    assert.match(reason, /^the Markanto parser stopped at a resource limit \(/)
   })
 
-  // An error of the front matter has no place among the blocks, so it refuses every edit of its page, as at main: for
-  // this release that is deliberate (review 2026-12-14, the human's decision). Lima reads the front matter untrimmed,
-  // so this one has an error it did not have before
-  it('refuses every edit of a page whose front matter Lima refuses, but the one that mends it', async () => {
-    const content = '---\n  title: T\n---\nText.\n\nMore.\n'
+  // decision 2 (2026-12-14): an error of the front matter refused every edit of its page but the one that mended it,
+  // so that an author was kept from a page that was broken. The page could not publish before the edit either: it is
+  // saved, and says so until it can. Lima reads the front matter untrimmed, so this one has an error
+  it('saves every edit of a page whose front matter Lima refuses, and says that it cannot publish yet', async () => {
+    let content = '---\n  title: T\n---\nText.\n\nMore.\n'
     await writeFile(tmpFile, content, 'utf-8')
-    const page = register(content)
-    assert.equal(await get(page.frontMatter!), '  title: T')
-    for (const [id, newText] of [
-      [page.blocks[0]!, 'Text, edited.'],
-      [page.blocks[1]!, 'More, edited.'],
-      [page.frontMatter!, '  title: U'],
+    assert.equal(await get((await register(content)).frontMatter!), '  title: T')
+    for (const [block, was, newText] of [
+      [0, 'Text.', 'Text, edited.'],
+      [1, 'More.', 'More, edited.'],
+      ['front matter', '  title: T', '  title: U'],
     ] as const) {
-      const refused = await patch(id, newText)
-      assert.deepEqual([refused.status, refused.file], [422, content], newText)
-      assert.match(refused.body.error, /^Parse error: front matter: Lima: unexpected indentation/)
-      assert.deepEqual(
-        refused.body.errors.map((error: { local: boolean }) => error.local),
-        [true],
-      )
+      const page = await register(content)
+      const saved = await patch(block === 'front matter' ? page.frontMatter! : page.blocks[block]!, newText)
+      content = content.replace(was, newText)
+      assert.deepEqual([saved.status, saved.file], [200, content], newText)
+      assert.equal(saved.body.revision, hash(content))
+      assert.equal(saved.body.unpublishable.length, 1)
+      assert.match(saved.body.unpublishable[0], /^front matter: Lima: unexpected indentation/)
     }
-    const mended = await patch(page.frontMatter!, 'title: T')
-    assert.deepEqual([mended.status, mended.file], [200, '---\ntitle: T\n---\nText.\n\nMore.\n'])
-    const below = await patch(register(mended.file).blocks[1]!, 'More, edited.')
-    assert.deepEqual([below.status, below.file], [200, '---\ntitle: T\n---\nText.\n\nMore, edited.\n'])
+    const mended = await patch((await register(content)).frontMatter!, 'title: T')
+    const whole = '---\ntitle: T\n---\nText, edited.\n\nMore, edited.\n'
+    assert.deepEqual([mended.status, mended.file, mended.body], [200, whole, { ok: true, revision: hash(whole) }])
+    // and once it can publish, an edit that would break it is refused
+    const broken = await patch((await register(whole)).frontMatter!, '  title: T')
+    assert.deepEqual([broken.status, broken.file], [422, whole])
+    assert.match(broken.body.error, /\nfront matter: Lima: unexpected indentation/)
   })
 
-  it('refuses an edit that leaves the first line a --- no line closes, as every edit of such a page', async () => {
+  it('saves an edit of a page whose first line is a --- no line closes, and refuses an edit that makes it one', async () => {
     const unclosed = '---\n\nText.\n\nMore.\n'
     await writeFile(tmpFile, unclosed, 'utf-8')
-    const [rule, , more] = register(unclosed).blocks
+    const [rule, , more] = (await register(unclosed)).blocks
     assert.equal(await get(rule!), '---')
-    for (const [id, newText] of [
-      [rule!, '---'],
-      [more!, 'More, edited.'],
-    ] as const) {
-      const kept = await patch(id, newText)
-      assert.deepEqual([kept.status, kept.file], [422, unclosed], newText)
-      assert.match(kept.body.error, /front matter: it has no closing line of ---/)
-    }
-    // an edit of the first block that makes it such a line is refused too
+    const same = await patch(rule!, '---')
+    assert.deepEqual([same.status, same.file], [200, unclosed])
+    assert.match(same.body.unpublishable.join('\n'), /front matter: it has no closing line of ---/)
+    const saved = await patch(more!, 'More, edited.')
+    assert.deepEqual([saved.status, saved.file], [200, '---\n\nText.\n\nMore, edited.\n'])
+    assert.match(saved.body.unpublishable.join('\n'), /front matter: it has no closing line of ---/)
+    // an edit of the first block of a page in order that makes it such a line is refused
     const plain = 'Text.\n\nMore.\n'
     await writeFile(tmpFile, plain, 'utf-8')
-    const opened = await patch(register(plain).blocks[0]!, '---')
+    const opened = await patch((await register(plain)).blocks[0]!, '---')
     assert.deepEqual([opened.status, opened.file], [422, plain])
+    assert.match(opened.body.error, /\nfront matter: it has no closing line of ---/)
   })
 })
 
@@ -1501,9 +1463,10 @@ metadata:
     await writeFile(file, content)
     const site = await loadSite(root)
     assert.deepEqual(site.content.en!.pages.a!.metadata.author, { name: 'Ada' })
-    renderContent(site, false, (doc, filePath, rawDoc, heads) => registerPageBlocks(doc, rawDoc, filePath, heads))
+    // as a build hands them to the editor: the publish check of the site, then each page's blocks
+    await buildPages(site)
     // the one page's blocks, in the order they stand
-    const blocks = [...blockIdMap.entries()].filter(([, entry]) => !entry.fixed)
+    const blocks = [...blockIdMap.entries()].filter(([, entry]) => entry.filePath === file && !entry.fixed)
     return {
       frontMatter: pageHeads.get('/a/')!.frontMatter!.id,
       blocks: blocks.sort(([, a], [, b]) => a.start - b.start).map(([id]) => id),
@@ -1522,6 +1485,24 @@ metadata:
     assert.deepEqual([saved.status, saved.file], [200, `---\n${BY_ADA}\n---\nText.\n\nMore, edited.\n`], saved.error)
   })
 
+  // decision 4 (2026-12-14): every rebuild gave every page new ids, so that a change of another page took the blocks
+  // of an open page away from the server
+  it('keeps the ids of a page over a rebuild after a change of another page, and saves an edit across it', async () => {
+    const other = join(tmpDir, 'site', 'content', 'articles', '[b]', 'b.md')
+    const others = () => [...blockIdMap].filter(([, e]) => e.filePath === other && !e.fixed).map(([id]) => id)
+    await mkdir(join(other, '..'), { recursive: true })
+    await writeFile(other, '---\ntitle: B\n---\nOther.\n')
+    const shown = await open(page(BY_ADA))
+    const [otherShown] = others()
+    assert.equal(typeof otherShown, 'string')
+    await writeFile(other, '---\ntitle: B\n---\nOther, changed.\n')
+    assert.deepEqual(await open(page(BY_ADA)), shown)
+    assert.equal(others().length, 1)
+    assert.notEqual(others()[0], otherShown, 'the page that changed has new ids')
+    const saved = await patch(shown.blocks[1]!, 'More, edited.')
+    assert.deepEqual([saved.status, saved.file], [200, `---\n${BY_ADA}\n---\nText.\n\nMore, edited.\n`], saved.error)
+  })
+
   it('saves an edit of that front matter, and refuses one that refers to a partial the site does not have', async () => {
     const { frontMatter } = await open(page(BY_ADA))
     const saved = await patch(frontMatter, 'title: New\nauthor: $(persons/ada)')
@@ -1529,7 +1510,8 @@ metadata:
     const again = await open(saved.file)
     const broken = await patch(again.frontMatter, 'title: New\nauthor: $(persons/nobody)')
     assert.deepEqual([broken.status, broken.file], [422, saved.file])
-    assert.equal(broken.error, 'Parse error: front matter: Lima: unresolved reference: "$(persons/nobody)"')
+    const reason = 'front matter: Lima: unresolved reference: "$(persons/nobody)"'
+    assert.equal(broken.error, `${WOULD_NOT_PUBLISH}\n${reason}`)
   })
 
   // review 2026-12-14: the page before the edit is read as the page after it, with the options the build read it
@@ -1546,7 +1528,8 @@ metadata:
     const { frontMatter } = await open(page(BY_ADA))
     const twice = await patch(frontMatter, `titel: T\n${BY_ADA}`)
     assert.deepEqual([twice.status, twice.file], [422, page(BY_ADA)])
-    assert.equal(twice.error, 'Parse error: front matter: titel and title are both the field title; keep one')
+    const reason = 'front matter: titel and title are both the field title; keep one'
+    assert.equal(twice.error, `${WOULD_NOT_PUBLISH}\n${reason}`)
   })
 })
 
@@ -1609,7 +1592,7 @@ describe('the files of a bundle', () => {
     await writeFile(join(bundle, 'paper.pdf'), 'pdf')
     // the page names the photo: the list says so, for the question before a file is taken away (trash.ts)
     await writeFile(page, '# Page\n\nA photo: ![](photo.jpg).\n')
-    blockIdMap.set('files-block', { filePath: page, start: 0, end: 5, fileHashAtRender: '', options: {} })
+    blockIdMap.set('files-block', { filePath: page, start: 0, end: 5, revision: '', options: {} })
     const list = mockRes()
     await serveBundleFile(list, '/__hadley/files/files-block', 'en')
     assert.equal(list.statusCode, 200)
@@ -1636,7 +1619,7 @@ describe('the files of a bundle', () => {
 
   it('takes no file as an image for a name Object knows (review 2026-11-05)', async () => {
     await writeFile(join(bundle, 'plain.constructor'), 'x')
-    blockIdMap.set('files-block', { filePath: page, start: 0, end: 5, fileHashAtRender: '', options: {} })
+    blockIdMap.set('files-block', { filePath: page, start: 0, end: 5, revision: '', options: {} })
     const list = mockRes()
     await serveBundleFile(list, '/__hadley/files/files-block', 'en')
     assert.deepEqual(JSON.parse(list.body).files, [{ name: 'plain.constructor', image: false, used: false }])
@@ -1657,7 +1640,7 @@ describe('a picture added to a bundle', () => {
       filePath: join(bundle, 'b.md'),
       start: 0,
       end: 5,
-      fileHashAtRender: '',
+      revision: '',
       options: {},
     })
     png = await sharp({ create: { width: 4, height: 4, channels: 3, background: '#468' } })
@@ -1693,7 +1676,7 @@ describe('a picture added to a bundle', () => {
       filePath: join(bundle, 'en', 'b.md'),
       start: 0,
       end: 5,
-      fileHashAtRender: '',
+      revision: '',
       options: {},
     })
     assert.equal((await upload('name=map.png', png)).status, 200)
@@ -1745,7 +1728,7 @@ describe('a picture added to a bundle', () => {
       assert.equal(answer.status, status, query)
     }
     assert.deepEqual(await readdir(bundle), ['b.md'])
-    blockIdMap.set('upload-block', { filePath: tmpFile, start: 0, end: 5, fileHashAtRender: '', options: {} })
+    blockIdMap.set('upload-block', { filePath: tmpFile, start: 0, end: 5, revision: '', options: {} })
     assert.equal((await upload('name=x.png', png)).status, 400)
     assert.deepEqual((await readdir(tmpDir)).sort(), ['[b]'])
   })
@@ -1853,20 +1836,39 @@ describe('a new block below another', () => {
   it('is written after the block, which stays as it was, byte for byte (review 2026-11-05)', async () => {
     const content = '- one\n\n\n- two\n\nNext.\n'
     await writeFile(tmpFile, content, 'utf-8')
-    const doc = parseDocument(content, {})
-    registerPageBlocks(doc, content, tmpFile)
+    await registerDocument(content)
     const [list] = [...blockIdMap.entries()].filter(([, e]) => e.filePath === tmpFile)
+    const refused = mockRes()
+    await handlePatch(post({ blockId: list![0], newText: 'x', below: 'yes' }), refused)
+    assert.equal(refused.statusCode, 400)
     const res = mockRes()
     await handlePatch(post({ blockId: list![0], newText: 'Inserted after list.\n\n\n', below: true }), res)
     assert.equal(res.statusCode, 200)
     assert.equal(await readFile(tmpFile, 'utf8'), '- one\n\n\n- two\n\nInserted after list.\n\nNext.\n')
-    for (const body of [
-      { blockId: list![0], newText: '  ', below: true },
-      { blockId: list![0], newText: 'x', below: 'yes' },
-    ]) {
+  })
+
+  // review 2026-12-14: a new block of nothing Markanto reads was answered as a request without a text, or saved as
+  // nothing; and a line of U+FEFF alone, which JavaScript's trim() takes as blank and Markanto as a paragraph, was
+  // dropped without a word
+  it('says that spaces and blank lines alone are no block, and writes a U+FEFF alone as the paragraph it is', async () => {
+    const content = 'Alpha.\n\nOmega.\n'
+    await writeFile(tmpFile, content, 'utf-8')
+    const [alpha] = await registerDocument(content)
+    for (const newText of ['', '  ', '\n\n', ' \t\n\n \n']) {
       const refused = mockRes()
-      await handlePatch(post(body), refused)
-      assert.equal(refused.statusCode, 400)
+      await handlePatch(post({ blockId: alpha, newText, below: true }), refused)
+      const said = { error: 'Spaces and blank lines alone are no block; nothing was inserted' }
+      assert.deepEqual([refused.statusCode, JSON.parse(refused.body)], [422, said], JSON.stringify(newText))
+      assert.equal(await readFile(tmpFile, 'utf8'), content)
     }
+    const res = mockRes()
+    await handlePatch(post({ blockId: alpha, newText: '\uFEFF', below: true }), res)
+    assert.equal(res.statusCode, 200, res.body)
+    const written = 'Alpha.\n\n\uFEFF\n\nOmega.\n'
+    assert.equal(await readFile(tmpFile, 'utf8'), written)
+    assert.deepEqual(
+      parseBlocks(written).map((block) => block.type),
+      ['paragraph', 'paragraph', 'paragraph'],
+    )
   })
 })

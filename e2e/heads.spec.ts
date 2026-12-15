@@ -52,3 +52,12 @@ test('the block menu opens from the keyboard, and Escape closes it', async ({ pa
   await page.keyboard.press('Escape')
   await expect(page.getByRole('menuitem', { name: 'Move block down', exact: true })).toBeHidden()
 })
+
+test('the dev server protects heads diagnostics as source reads', async ({ request, dev }) => {
+  const url = dev.origin + '/__hadley/heads?path=/panel/'
+  const allowed = await request.get(url)
+  expect(allowed.status()).toBe(200)
+  expect(await allowed.json()).toHaveProperty('frontMatter.id')
+  const refused = await request.get(url, { headers: { Origin: 'https://other.example' } })
+  expect(refused.status()).toBe(403)
+})

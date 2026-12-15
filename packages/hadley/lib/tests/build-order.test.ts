@@ -1,9 +1,15 @@
 import { afterEach, beforeEach, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+
+import { build } from '../../index.ts'
+import { init } from '../init.ts'
+import { htmlPath } from '../page-files.ts'
+import { quietly } from './helpers.ts'
 
 let dir: string
 beforeEach(async () => {
@@ -29,6 +35,22 @@ async function publish(files: Record<string, string>) {
 }
 
 describe('the steps and first failure of a build', () => {
+  it('reports a page to the editor only once its HTML is on disk', async () => {
+    const site = join(dir, 'site')
+    await init(site, ['en'], 'hems', 'blank')
+    const written: string[] = []
+    await quietly(() =>
+      build(site, 'dev', {
+        pageWrittenHook(page) {
+          const html = readFileSync(join(site, '.hadley', 'dev', htmlPath(page)), 'utf8')
+          assert.match(html, /<\/html>/)
+          written.push(page.urlPath)
+        },
+      }),
+    )
+    assert.ok(written.includes('/'))
+  })
+
   for (const fault of ['page', 'config'])
     it(`reports a broken layout before a fault in the ${fault}`, async () => {
       const result = await publish({

@@ -2,8 +2,8 @@
  * What the dev server answers at all (docs/dev-server.md), checked before anything else sees a request, the block
  * editor and the comments proxy among them: a path that names nothing above the output directory, a Host it serves,
  * a write of the editor (`POST /__hadley/…`) only from this machine and from the page's own origin, and a read of a
- * block's source or of its bundle's files (`GET /__hadley/block/…`, `/__hadley/files/…`) only from this machine and
- * never for another origin; both under the dev server's own host and never forwarded by a proxy, so not through a
+ * page's source, heads, versions or bundle files, and the chat's events, only from this machine and never for
+ * another origin; both under the dev server's own host and never forwarded by a proxy, so not through a
  * tunnel, which arrives from this machine and may give the dev server's own host. Vite's `/__open-in-editor` is
  * refused: any page a browser shows could call it.
  */
@@ -85,7 +85,8 @@ export function refusal(
   // a browser sends no Origin with a GET of its own origin, but one, and Sec-Fetch-Site, with a request of another
   if (
     request.method !== 'POST' &&
-    (path.startsWith('/__hadley/block/') ||
+    (path === '/__hadley/heads' ||
+      path.startsWith('/__hadley/block/') ||
       path.startsWith('/__hadley/files/') ||
       path.startsWith('/__hadley/history') ||
       path === '/__hadley/chat/events')

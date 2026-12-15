@@ -69,10 +69,10 @@ export function versions(on: {
       foot.replaceChildren()
       return
     }
-    const { current, at, undone, versions: shown } = got.value
+    const { revision, at, undone, versions: shown } = got.value
     // the page as it is: the version it stands at, which undo or redo may have moved from the newest
     const standing = shown.find((version) => version.at === at) ?? shown[0]
-    const now = standing?.hash === current ? standing : undefined
+    const now = standing?.hash === revision ? standing : undefined
     list.replaceChildren(
       ...rows(
         shown,
@@ -81,7 +81,7 @@ export function versions(on: {
         (version, detail) =>
           void fill(detail, version, {
             path,
-            current,
+            revision,
             isCurrent: version === now,
             // the version the page stands at stays, the newest too only while it is that one (history.ts)
             deletable: version !== standing,

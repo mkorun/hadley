@@ -111,6 +111,7 @@ describe('what the dev server keeps to itself', () => {
         ['POST', '/__hadley/patch'],
         ['GET', '/__hadley/block/1'],
         ['GET', '/__hadley/files/1'],
+        ['GET', '/__hadley/heads?path=/a/'],
         ['GET', '/__hadley/chat/events'],
       ] as const) {
         const headers = { ...local, [header]: '203.0.113.7' }

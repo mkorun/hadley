@@ -6,7 +6,7 @@ import type compileTemplates from './compile-templates.ts'
 import type { Output } from './output.ts'
 import type { Problem } from './problems.ts'
 import { feedPages, feedUrl } from './feed.ts'
-import { pageOwner } from './page-files.ts'
+import { htmlPath, pageOwner } from './page-files.ts'
 import { notesFor, pageContext, type ContextOptions } from './page-context.ts'
 import { lookupDirs } from './site-paths.ts'
 import { siteView } from './site-view.ts'
@@ -36,6 +36,7 @@ export async function writePages(
   templates: Templates,
   output: Output,
   { feeds, ...options }: Omit<ContextOptions, 'view' | 'comments' | 'feed' | 'notes'> & { feeds: string[] },
+  pageWritten?: (page: Page) => void,
 ): Promise<Written> {
   const { site, isPublish } = options
   const written: Written = { count: 0, problems: [], searchable: [], timings: [] }
@@ -80,9 +81,10 @@ export async function writePages(
         page,
         renderWith(page, () => template.render(context)),
       )
-      const htmlFile = output.claim(page.urlPath.slice(1) + 'index.html', pageOwner(page))
+      const htmlFile = output.claim(htmlPath(page), pageOwner(page))
       await mkdir(dirname(htmlFile), { recursive: true })
       await writeFile(htmlFile, html)
+      pageWritten?.(page)
       if (page.outputs.markdown) {
         const markdownFile = output.claim(markdownPath(page), `${pageOwner(page)}: Markdown twin`)
         const twin = twinOf(page)
@@ -90,7 +92,7 @@ export async function writePages(
         if (twin === undefined) await rm(markdownFile, { force: true })
         else await writeFile(markdownFile, twin)
       }
-      if (page.outputs.search) written.searchable.push(page.urlPath.slice(1) + 'index.html')
+      if (page.outputs.search) written.searchable.push(htmlPath(page))
       written.count++
       written.timings.push({ page, ms: performance.now() - t0 })
     }

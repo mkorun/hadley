@@ -62,7 +62,7 @@ async function startSite(theme: string) {
   let child: ReturnType<typeof spawn>
   let exited: Promise<unknown>
   let output = ''
-  const waitForBuild = async (since = 0) => {
+  const waitForBuild = async (since = 0, failure?: string) => {
     await expect
       .poll(
         () => {
@@ -71,18 +71,21 @@ async function startSite(theme: string) {
           const start = recent.lastIndexOf('[dev]   Rebuilding (')
           if (start === -1) return false
           const build = recent.slice(start)
-          return build.includes('\n  done in ') && build.endsWith('[dev]   (no keyboard: not a terminal)\n')
+          return build.includes(failure ?? '\n  done in ') && build.includes('[dev]   (no keyboard: not a terminal)\n')
         },
         { timeout: 45_000, message: 'hadley dev finishes its build' },
       )
       .toBe(true)
   }
-  const start = async () => {
+  const start = async (failure?: string, routes?: string) => {
     output = ''
-    child = spawn('bun', [cli, 'dev', '--port', String(port)], {
+    const args = [cli, 'dev', '--port', String(port)]
+    if (routes) args.unshift('--import', new URL('./first-build.mjs', import.meta.url).href)
+    child = spawn(routes ? process.execPath : 'bun', args, {
       cwd: site,
       env: {
         ...process.env,
+        ...(routes ? { HADLEY_TEST_ARTICLE: source, HADLEY_TEST_ROUTES: routes } : {}),
         XDG_RUNTIME_DIR: runtime,
         LOCALAPPDATA: runtime,
         XDG_CONFIG_HOME: configHome,
@@ -98,7 +101,8 @@ async function startSite(theme: string) {
     child.stderr!.on('data', (chunk: Buffer) => {
       output += chunk.toString()
     })
-    await waitForBuild()
+    await waitForBuild(0, failure)
+    if (failure) return
     await expect
       .poll(
         async () => {
@@ -149,15 +153,15 @@ async function startSite(theme: string) {
         send: (data: unknown) => post(record.origin, '/__hadley/channel', data, headers),
       }
     },
-    async rebuild(write: () => Promise<void>) {
+    async rebuild(write: () => Promise<void>, failure?: string) {
       const since = output.length
       await write()
-      await waitForBuild(since)
+      await waitForBuild(since, failure)
     },
-    async restart(write?: () => Promise<void>) {
+    async restart(write?: () => Promise<void>, failure?: string, routes?: string) {
       await stop()
       await write?.()
-      await start()
+      await start(failure, routes)
     },
     async close() {
       for (const channel of channels) channel.close()

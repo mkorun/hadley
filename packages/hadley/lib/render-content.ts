@@ -15,9 +15,9 @@ export type BlockEditorHook = (
   doc: ParsedDocument,
   filePath: string,
   rawDoc: string,
-  // the page's address, and its title and subtitle, from the text or the front matter; `undescribed` an article or
+  // the page's title and subtitle, from the text or the front matter; `undescribed` an article or
   // essay whose front matter gives no description
-  page: { urlPath: string; title?: string; subtitle?: string; undescribed?: true },
+  page: { invalidUtf8?: Buffer; title?: string; subtitle?: string; undescribed?: true },
 ) => (start: number) => string | undefined
 
 /**
@@ -75,7 +75,7 @@ export const renderContent = (
       const getBlockId = page.fromSource
         ? undefined
         : blockEditorHook?.(page.doc, page.file, page.source, {
-            urlPath: page.urlPath,
+            ...(page.invalidUtf8 ? { invalidUtf8: page.invalidUtf8 } : {}),
             ...(typeof page.metadata.title === 'string' ? { title: page.metadata.title } : {}),
             ...(typeof page.metadata.subtitle === 'string' ? { subtitle: page.metadata.subtitle } : {}),
             // asked before the start of the text stands in for it, below

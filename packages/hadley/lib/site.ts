@@ -68,6 +68,7 @@ export interface Page {
   language: string
   file: string
   bundleDir: string
+  invalidUtf8?: Buffer // the original bytes where decoding lost information, for the editor's revision
   source: string // the file as read, for the editor's block ranges
   fromSource?: string // the source of a page of another repository (lib/sources.ts), which the editor leaves alone
   doc: ParsedDocument
@@ -105,6 +106,9 @@ export interface Page {
   ogCreditText?: string | undefined
   ogImageDesc?: string | undefined
 }
+
+/** A text read as a page, with what is wrong with it (lib/load-site.ts, parsePage). */
+export type PageReader = (source: string) => Promise<{ page: Page; problems: Omit<Problem, 'page'>[] }>
 
 /** What the rendered content of a page yields besides its markup. */
 export interface PageResult {
@@ -162,4 +166,7 @@ export interface Site {
   problems: Problem[] // what is wrong with its pages, found while loading (lib/problems.ts)
   skipped: number // the pages a publish build leaves out: drafts, seeds, scheduled pages
   behind: string[] // a source whose checkout has newer commits of its pages (docs/sources.md, "Falling behind")
+  // how a publish build reads a text as the page of `file`, a page of the site's own content: the block editor checks
+  // a change of a page with it before it writes the file (lib/page-check.ts)
+  reader(file: string): PageReader | undefined
 }

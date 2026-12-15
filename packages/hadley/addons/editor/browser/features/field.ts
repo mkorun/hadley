@@ -4,13 +4,18 @@
 // (Cmd on a Mac) saves it, Escape (main.ts) closes it; Enter is a new line, which Markdown blocks need (lists, tables,
 // code). The chat (addons/chat) hears of it by `hadley:editor-open` and
 // `hadley:editor-close`.
+//
+// A field's text is not lost to the page (docs/dev-server.md, "What is saved"): an answer that comes late, to a block
+// asked for before another or to a save of a field closed since, changes neither the open field nor the page; and a
+// text that cannot be saved, because the file changed under the field, stays in it until the author closes it.
 import { wordIn, type Clicked } from '../core/word.ts'
 import { el, fitTextarea } from '../core/dom.ts'
 import { askDiscard } from './discard.ts'
 import { drawers, type Drawers } from './drawers.ts'
-import { answer, post, serverError } from '../core/request.ts'
+import { change, readBlock, type Block } from '../core/request.ts'
 import { state, clearHash, failAction } from '../core/state.ts'
-import { T, withLang } from '../core/texts.ts'
+import { T } from '../core/texts.ts'
+import { reload } from '../refresh/reload.ts'
 
 export interface OpenOptions {
   /** a new block below the one given */
@@ -23,9 +28,8 @@ export interface OpenOptions {
 
 export interface Field {
   open(blockId: string, blockEl: HTMLElement, options?: OpenOptions): Promise<void>
-  close(): void
   /** Cancel or Escape: closes it, after a question where its text changed (discard.ts) */
-  cancel(): void
+  cancel(afterClose?: () => void): void
 }
 
 /** What a field shows beside its text: the front matter's table, the bundle's files, and pictures added to it. */
@@ -39,44 +43,46 @@ export interface Parts {
   pictures(blockId: string, textarea: HTMLTextAreaElement, toolbar: HTMLElement, drawers: Drawers): void
 }
 
-// On 422, edits.ts also sends `errors` (Diagnostic.range, markanto-js ≥0.1.1), each with `local`: does the error
-// overlap the block being edited? edits.ts refuses an edit only for a `local` error; an integrity check makes sure
-// no other block changed meaning. The message tells "you broke this" apart from "the error already exists elsewhere
-// in the document". Without `errors` (an older server, or a refusal by the integrity check) it falls back to the
-// old message that makes no such distinction.
-function buildParseErrorMessage(data: Record<string, unknown>): string {
-  const errors = Array.isArray(data['errors']) ? (data['errors'] as { local?: unknown; message?: unknown }[]) : null
-  if (!errors || errors.length === 0) return T.parseError(typeof data['error'] === 'string' ? data['error'] : '')
-
-  const local = errors.filter((e) => e.local).map((e) => e.message)
-  const elsewhere = errors.filter((e) => !e.local).map((e) => e.message)
-
-  const parts = []
-  if (local.length) parts.push(T.parseError(local.join('; ')))
-  if (elsewhere.length) parts.push(T.parseErrorElsewhere(elsewhere.join('; ')))
-  return parts.join('\n\n')
-}
-
 export function field(parts: Parts): Field {
-  // the open field's text as it opened, and where the question before discarding goes
+  // the open field's text as it opened, the revision of the file it was read at, which its save names, and where the
+  // question before discarding goes
   let opened: {
     text: string
+    revision: string
     toolbar: HTMLElement
-    showSave(): void
+    below: boolean
     saving(on: boolean): void
+    /** the file changed under the field: its text cannot be saved any more, and stays to be copied */
+    stale: boolean
   } | null = null
+  // the last block asked for: an answer to an earlier one comes late (open)
+  let asked = 0
+  document.addEventListener('hadley:swapping', () => ++asked)
 
-  function cancel() {
+  function cancel(afterClose?: () => void) {
+    ++asked
     // saved already, the field waits only for the page
     if (state.saving && opened?.toolbar.querySelector<HTMLButtonElement>('.hadley-cancel-btn')?.disabled) return
     const wrapper = state.wrapper
     const textarea = state.textarea
-    if (!wrapper || !textarea || !opened) return
-    if (textarea.value === opened.text) return close()
-    askDiscard(wrapper, opened.toolbar, close, () => textarea.focus())
+    if (!wrapper || !textarea || !opened) return afterClose?.()
+    const discard = () => {
+      close()
+      afterClose?.()
+    }
+    if (textarea.value === opened.text) return discard()
+    askDiscard(wrapper, opened.toolbar, discard, () => textarea.focus())
+  }
+
+  function beforeUnload(event: BeforeUnloadEvent) {
+    if (state.textarea && opened && state.textarea.value !== opened.text) {
+      event.preventDefault()
+      event.returnValue = true
+    }
   }
 
   function close() {
+    window.removeEventListener('beforeunload', beforeUnload)
     opened = null
     state.saving = false
     document.dispatchEvent(new CustomEvent('hadley:editor-close'))
@@ -84,7 +90,6 @@ export function field(parts: Parts): Field {
     state.wrapper = null
     state.textarea = null
     state.block = null
-    state.after = null
     document.body.classList.remove('hadley-editing')
   }
 
@@ -92,10 +97,10 @@ export function field(parts: Parts): Field {
     blockId: string,
     blockEl: HTMLElement,
     text: string,
-    { after = null, place, word }: Pick<OpenOptions, 'place' | 'word'> & { after?: string | null } = {},
+    revision: string,
+    { below = false, place, word }: OpenOptions,
   ) {
     state.block = blockId
-    state.after = after
     document.body.classList.add('hadley-editing')
 
     const wrapper = el('div', 'hadley-editor')
@@ -139,11 +144,12 @@ export function field(parts: Parts): Field {
     const caret = word && at !== -1 ? at + (word.inner ?? 0) : textarea.value.length
     textarea.setSelectionRange(caret, caret)
 
-    // Save only where there is something to save, and its title says why not
+    // Save only where there is something to save, and where it can be saved; its title says why not
     const unchanged = () => textarea.value === text
     const showSave = () => {
-      saveBtn.disabled = unchanged()
-      saveBtn.title = unchanged() ? T.noChanges : T.saveShortcut
+      const stale = opened?.stale === true
+      saveBtn.disabled = unchanged() || stale
+      saveBtn.title = stale ? T.staleNoSave : unchanged() ? T.noChanges : T.saveShortcut
     }
     showSave()
     textarea.addEventListener('input', () => {
@@ -169,8 +175,9 @@ export function field(parts: Parts): Field {
       saveBtn.replaceChildren(spinner, T.saving)
       saveBtn.disabled = true
     }
-    opened = { text: textarea.value, toolbar: editorToolbar, showSave, saving }
-    cancelBtn.addEventListener('click', cancel)
+    opened = { text: textarea.value, revision, toolbar: editorToolbar, below, saving, stale: false }
+    window.addEventListener('beforeunload', beforeUnload)
+    cancelBtn.addEventListener('click', () => cancel())
     document.dispatchEvent(
       new CustomEvent('hadley:editor-open', {
         detail: {
@@ -202,32 +209,30 @@ export function field(parts: Parts): Field {
     if (state.block) return
     parts.closeMenu()
 
-    let text: string
+    const mine = ++asked
+    // review 2026-12-14: the answer to a click on the front matter's badge, held back, reloaded the page under a field
+    // opened and written in since
+    const late = () => mine !== asked || state.block !== null
+    let block: Block
     try {
-      const res = await fetch(withLang(`/__hadley/block/${blockId}`))
-      if (!res.ok) {
-        // 409: the file changed since the page was rendered, and its blocks moved
-        if (res.status === 404 || res.status === 409) {
-          alert(T.blockGoneReload)
-          clearHash()
-          location.reload()
-          return
-        }
-        alert(T.loadBlockError(res.status))
-        return
-      }
-      const data = (await res.json()) as { text: string }
-      text = data.text
+      block = await readBlock(blockId)
     } catch {
-      alert(T.connectionFailedDev)
+      if (!late()) alert(T.connectionFailedDev)
       return
     }
+    if (late()) return
+    // the file changed since the page was rendered, and its blocks are others now
+    if ('stale' in block) {
+      alert(T.staleReload)
+      clearHash()
+      reload()
+      return
+    }
+    if ('failed' in block) return alert(T.loadBlockError(block.failed, block.error))
+    const { text, revision } = block
 
     try {
-      // a new block below is an edit of the block above: its text, a blank line, and what is written in the empty
-      // field; the server checks it as any edit (hash, Markanto, nothing else changed)
-      if (below) openEditor(blockId, blockEl, '', { after: text })
-      else openEditor(blockId, blockEl, text, { place, word })
+      openEditor(blockId, blockEl, below ? '' : text, revision, { below, place, word })
     } catch (error) {
       // openEditor sets the open block first; without this reset no block could be edited any more.
       close()
@@ -237,57 +242,74 @@ export function field(parts: Parts): Field {
 
   async function save(blockId: string, blockEl: HTMLElement, saveBtn: HTMLButtonElement) {
     const written = state.textarea?.value
-    if (written === undefined) return
-    // nothing changed, or an empty new block: no edit, the field just closes
-    if (written === opened?.text || (state.after !== null && !written.trim())) {
+    const field = opened
+    if (written === undefined || !field) return
+    // nothing changed, and a new block of nothing: no edit, the field just closes. What Markanto reads as a block is
+    // the server's to say (operations.ts): a new block of spaces alone is refused there, and stays here
+    if (written === field.text) {
       close()
       return
     }
     // a new block goes to the server alone, which writes it after the block (edits.ts, handlePatch: below)
-    const below = state.after !== null
+    const { below } = field
 
-    const field = opened
-    field?.saving(true)
+    field.saving(true)
     try {
       clearHash()
     } catch (error) {
       failAction(error)
-      field?.saving(false)
+      field.saving(false)
       return
     }
 
     try {
-      const res = await post('/__hadley/patch', { blockId, newText: written, ...(below ? { below: true } : {}) })
+      // on the revision the field was opened at: a file that changed since is not written over
+      const { revision } = field
+      const patch = { blockId, revision, newText: written, ...(below ? { below: true } : {}) }
+      const saved = await change('/__hadley/patch', patch)
 
-      if (res.ok) {
+      // the field was closed meanwhile, by Cancel: its answer comes late, and changes neither a field nor the page.
+      // What it saved the page brings as any change; that it saved nothing is still said
+      if (opened !== field) {
+        if (!saved.ok) alert(T.saveError(saved.status, saved.error))
+        return
+      }
+
+      if (saved.ok) {
         // saved: nothing to cancel any more; the field closes once the page shows the block anew
-        field?.toolbar.querySelector<HTMLButtonElement>('.hadley-cancel-btn')?.setAttribute('disabled', '')
+        field.text = written
+        field.toolbar.querySelector<HTMLButtonElement>('.hadley-cancel-btn')?.setAttribute('disabled', '')
         parts.saved(below ? null : blockEl, () => {
           if (opened === field) close()
         })
         return
       }
 
-      const data = await answer(res)
-
-      if (res.status === 409) {
-        alert(T.fileChangedReload)
-        location.reload()
-        return
-      }
-
-      if (res.status === 422) {
-        alert(buildParseErrorMessage(data))
-        field?.saving(false)
+      // the file changed under the field: the text stays, to be copied, and the page is loaded anew once the field
+      // is closed (updating.ts holds the reload until then)
+      if (saved.stale) {
+        field.stale = true
+        field.saving(false)
+        alert(T.staleKept)
+        reload()
         state.textarea?.focus()
         return
       }
 
-      alert(T.saveError(res.status, serverError(data)))
-      field?.saving(false)
+      // refused, with why (the rule, or an edit that did not do what it meant): the text stays to be mended
+      if (saved.status === 422) {
+        alert(saved.error)
+        field.saving(false)
+        state.textarea?.focus()
+        return
+      }
+
+      alert(T.saveError(saved.status, saved.error))
+      field.saving(false)
     } catch {
       alert(T.connectionFailedRetry)
-      field?.saving(false)
+      // not of a field closed since: another may be open, and saving
+      if (opened === field) field.saving(false)
     }
   }
 
@@ -303,5 +325,5 @@ export function field(parts: Parts): Field {
     state.wrapper?.querySelector<HTMLElement>('.hadley-save-btn')?.click()
   })
 
-  return { open, close, cancel }
+  return { open, cancel }
 }
