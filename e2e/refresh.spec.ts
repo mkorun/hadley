@@ -1,5 +1,5 @@
 // The page brought up to date in place after a change to its Markdown (addons/editor/browser/refresh/,
-// private/docs/SPEC_hadley-soft-reload.md): no reload, so that scroll position and open cards stay; a reload where
+// docs/dev-server.md, "Up to date in place"): no reload, so that scroll position and open cards stay; a reload where
 // anything but Markdown changed; the editor locked until the page is up to date, and freed with a note when the
 // rebuild fails.
 import { test, expect } from './chat-fixture.ts'

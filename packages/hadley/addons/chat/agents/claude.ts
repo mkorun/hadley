@@ -1,7 +1,7 @@
 /**
  * Claude Code in the background (docs/dev-server.md, "Chat"): `claude -p` reads the author's messages as stream-json
  * on stdin and writes its turns on stdout; with `--permission-prompt-tool stdio` each request to use a tool comes as
- * a `can_use_tool` control request, which the panel answers (spike 2026-11-09, private/spikes/headless-chat). Every
+ * a `can_use_tool` control request, which the panel answers (spike 2026-11-09). Every
  * tool that writes, runs, reaches the network or starts a subagent asks, whatever the user's settings allow: an `ask`
  * rule wins over an `allow` rule, and the permission mode is set here, not taken from the settings.
  */

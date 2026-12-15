@@ -4,7 +4,7 @@
  * can compare an earlier one with the page and go back to it. In the site's `.hadley/history/`, never in its
  * repository: each state once, as `objects/<sha256>`, and for each page a log, `pages/<sha256 of its path>.jsonl`, a
  * line for each version. Up to KEEP unnamed versions of a page stay, and every named one. No Git: the same on every
- * system, without anything to install (Michael, 2026-11-09). Spec: private/docs/SPEC_hadley-versions.md.
+ * system, without anything to install (Michael, 2026-11-09).
  */
 import { isUtf8 } from 'node:buffer'
 import { mkdir, readdir, readFile, rm } from 'node:fs/promises'

@@ -2,7 +2,7 @@
 /**
  * Checks the relative links of the documentation (docs/, README.md): each names a file git tracks, and an anchor in a
  * Markdown file names one of its headings as GitHub and hadley both name it. hadley.sh builds its pages from these
- * files (private/docs/release-2027-plan.md, 3.0), so a link must lead where it leads on GitHub; the two make a
+ * files, so a link must lead where it leads on GitHub; the two make a
  * heading's id differently (`config.lima` is `configlima` on GitHub, `config-lima` in hadley), and an anchor only one
  * of them knows is a problem.
  *

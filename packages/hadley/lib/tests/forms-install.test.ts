@@ -23,7 +23,7 @@ import {
   type Source,
 } from '../forms-install.ts'
 
-// hadley-forms fetched on request (private/docs/SPEC_hadley-forms-download.md): a release served from memory, so that
+// hadley-forms fetched on request (docs/dev-server.md, "Comments"): a release served from memory, so that
 // nothing here reaches the network and no setting could send hadley elsewhere.
 
 const windows = process.platform === 'win32'

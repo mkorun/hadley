@@ -3,7 +3,7 @@
  * Codex, the user's own program with the user's own login, in the site's directory. It reads the author's messages one
  * after another; what it answers goes to the panel as a reply, or as the proposal of a rewrite; each request to write,
  * run or reach out waits for Allow or Deny in the panel. The way through a channel (channel.ts) stays beside it; a dev
- * server has one agent at a time (plugin.ts). Spec: private/docs/SPEC_hadley-chat-agents.md.
+ * server has one agent at a time (plugin.ts).
  */
 import { spawn } from 'node:child_process'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'

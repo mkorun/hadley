@@ -1,5 +1,5 @@
 // The page brought up to date in place: its HTML from the server before a rebuild and after it, compared, and the
-// difference applied to the live page (private/docs/SPEC_hadley-soft-reload.md). The two server versions are compared,
+// difference applied to the live page (docs/dev-server.md). The two server versions are compared,
 // not the live page, which scripts may have changed. In the content, the parent of the blocks: block by block, the
 // ones alike keep their element and take their new id (a block's id carries the file's hash, so after a change every
 // id is new); outside it, the smallest element that differs is replaced where it stands, as the reading time in a

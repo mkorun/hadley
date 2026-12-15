@@ -1,9 +1,9 @@
 /**
  * Codex in the background (docs/dev-server.md, "Chat"): `codex app-server` speaks JSON-RPC 2.0, a message on each line
  * of stdin and stdout. A thread in the site's directory takes a turn for each of the author's messages; its requests to
- * change a file or run a command come as requests of the server, which the panel answers (spike 2026-11-09,
- * private/spikes/headless-chat). `untrusted` asks for every command and every change, in a sandbox that writes only in
- * the site and reaches no network.
+ * change a file or run a command come as requests of the server, which the panel answers (spike 2026-11-09).
+ * `untrusted` asks for every command and every change, in a sandbox that writes only in the site and reaches no
+ * network.
  */
 import type { Adapter, AdapterEvents, Write } from '../agents.ts'
 

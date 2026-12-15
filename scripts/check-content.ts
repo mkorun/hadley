@@ -21,7 +21,7 @@ import { readMetaFiles } from '../packages/hadley/lib/site-config.ts'
 
 export type Finding = { problem: string; canonical?: string }
 
-/** The documentation, which hadley.sh shows (private/docs/release-2027-plan.md, 3.0) and GitHub too. */
+/** The documentation, which hadley.sh shows and GitHub too. */
 const DOCS = ['docs/*.md', 'docs/**/*.md', 'README.md']
 
 /** The line of `text` where it first differs from `other`, 1-based. */

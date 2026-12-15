@@ -429,7 +429,7 @@ export async function startDevServer({
   let buildQueued = false
   let lastBuildOk = false
   // what changed since the last build: with the editor, a change to the Markdown of pages only updates the open pages
-  // in place (addons/editor/browser/refresh/), anything else reloads them (private/docs/SPEC_hadley-soft-reload.md)
+  // in place (addons/editor/browser/refresh/), anything else reloads them (docs/dev-server.md)
   let changedFiles = new Set<string>()
   let changedAll = false
   const contentDirs = [`${siteDir}/content`]
