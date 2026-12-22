@@ -13,28 +13,29 @@
  * - order: each job needs the jobs NEEDS names and those whose outputs its downloads read, and a publishing job waits,
  *   through `needs`, for every job before it.
  * - artifacts: each job of either workflow downloads exactly the artifacts of DOWNLOADS, in their order, each by the ID
- *   a job hands on, never by a name, and right after a step that checks that ID, which runs whenever its job does and
- *   stops it when it fails; each job of HANDED_ON hands on the ID its step checked in the same way, which that step
- *   takes from its upload; check.yml hands the ID of the programs on to the workflow that calls it (CALLED), and
- *   release.yml's job check calls it.
+ *   a job hands on, never by a name, and right after a step that checks that ID, with no `if` and no
+ *   `continue-on-error`, so that its failure stops the job; each job of HANDED_ON hands on the ID its step checked, a
+ *   step with neither, which takes it from its upload; check.yml hands the ID of the programs on to the workflow that
+ *   calls it (CALLED), and release.yml's job check calls it.
  * - checksums: github runs `sha256sum --check --strict SHA256SUMS` before `gh release create`.
  * - pins: every action of release.yml outside the repository is at a full commit SHA, with its version in a comment.
  *
- * What their scripts that decide do, each run with bash as the runner runs it, in a directory of its own:
+ * What their scripts that decide do, each run with `bash -e`, as the Linux runner runs a step without `shell`, in a
+ * directory of its own (`shell: bash` adds pipefail, which a script without a pipe does not notice):
  * - the version job's script takes the versions of VERSIONS that are releases, with the right `prerelease`, and
  *   refuses the others;
  * - the scripts that check an artifact ID, of the steps of HANDED_ON and of the step before each download, take the
  *   IDs of ARTIFACT_IDS that are one ID, which the former hand on, and refuse the others.
  *
  * What it does not model, as it guards against mistakes, not against a change made to get round it: a condition on a
- * download or on any other step than the one that checks, the shell a step runs in, the order of the steps of a job
- * that hands on an ID, and the paths an artifact is uploaded from and downloaded to.
+ * download or on any other step than the one that checks, the shell a step runs in, whether the upload comes before
+ * the step that checks its ID, and the paths an artifact is uploaded from and downloaded to.
  *
  * The scripts run as the Linux runner runs them, so there they must run. On macOS and Windows a script that cannot run
  * as it does on Linux (no bash, or a jq that ends its lines otherwise) is left out, and the check says so.
  *
- * Exit status: 0 everything holds, 1 something does not, 2 the workflow could not be read or, on Linux, a script
- * could not be run.
+ * Exit status: 0 everything holds, 1 something does not, 2 a workflow could not be read or a script that was not left
+ * out could not be run.
  */
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -168,7 +169,8 @@ export function readWorkflow(text: string, file = FILE): Workflow {
     return value
   }
   const workflow = mapping(Bun.YAML.parse(text), 'the workflow')
-  // only `on` as a mapping can name workflow_call, not an event's name or a list of them; without outputs it is null
+  // only `on` as a mapping can declare outputs of workflow_call (`on: workflow_call` or a list declares none); with
+  // nothing under it, `workflow_call:` is null
   const on = workflow.on
   const call =
     typeof on === 'object' && on !== null && !Array.isArray(on)
