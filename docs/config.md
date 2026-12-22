@@ -130,11 +130,11 @@ as `{@raw html.fields.<field> ?? ''}`. The field template escapes what it writes
 does (themes.md, "What a template reads"), and cannot include partials.
 
 A page may write a field by any of its names, in another language or a gendered form: `größe: 3`, `題名: …`,
-`autor:in: Noa`, `autor*in: Noa` and `autor·in: Noa` are Lima keys as they stand, and a name with a space or another
-character Lima keys do not hold is quoted, `"first name": Noa`. A name counts as it is spelled (`Autor` is not `autor`),
-in Unicode's composed form: a `ü` typed as `u` and a combining mark is the `ü` of config.lima. Another name belongs to
-one field and is no field's own name, or the build stops. A page that gives one field twice, by two of its names or in
-two forms of one, keeps the first and has a problem.
+`autor:in: Noa`, `autor/in: Noa`, `autor*in: Noa` and `autor·in: Noa` are Lima keys as they stand, and a name with a
+space or another character Lima keys do not hold is quoted, `"first name": Noa`. A name counts as it is spelled
+(`Autor` is not `autor`), in Unicode's composed form: a `ü` typed as `u` and a combining mark is the `ü` of
+config.lima. Another name belongs to one field and is no field's own name, or the build stops. A page that gives one
+field twice, by two of its names or in two forms of one, keeps the first and has a problem.
 
 ## Other lists
 

@@ -4,6 +4,23 @@ All notable changes to `@mkorun/hadley` are documented in this file. The format 
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and hadley's versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.13.0] — 2026-12-22
+
+hadley reads front matter and `config.lima` with Lima for TypeScript 2.5, which implements Lima 2.3: a key may hold a
+`/` after its first character, so a field can be named `autor/in`. Every file that read before reads as before. The
+release workflow takes each artifact by the ID of the job that built it.
+
+### Changed
+
+- A key of front matter or of `config.lima` may hold `/` after its first character, as YAML reads it: `autor/in: Noa`.
+  A key that starts with `/` stays refused, and its error says to quote it. A key with another character Lima keys do
+  not hold, such as `autor+in`, has an error that names that character and says to quote the key.
+- Reading front matter and `config.lima` is faster, most under Node.js.
+- The release workflow downloads each artifact by the ID that the job that uploaded it hands on, never by its name,
+  and checks right before each download that it received one ID. A release whose artifact is missing or replaced
+  stops before it publishes. The gate holds these rules for the release workflow and for the binaries it takes from
+  the check workflow.
+
 ## [0.12.0] — 2026-12-15
 
 The block editor checks every change before it saves: a page that builds keeps building, and a page ready to publish
