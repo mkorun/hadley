@@ -1,25 +1,30 @@
 #!/usr/bin/env bun
 /**
- * Holds what .github/workflows/release.yml guarantees (its head says why), so that a change which takes a guard out
- * stops at the gate. The workflow is read with Bun's YAML parser.
+ * Holds the rules below of .github/workflows/release.yml (its head says why), and of check.yml where release.yml takes
+ * an artifact from it, so that a change which takes one of them out stops at the gate. The workflows are read with
+ * Bun's YAML parser.
  *
  *   bun scripts/check-release.ts
  *
- * What the workflow says:
- * - permissions: the workflow grants none by default, and each job has exactly the permissions and the environment of
- *   JOBS. So npm alone asks for an OIDC token inside the environment release, and attest runs outside it.
- * - order: each job needs the jobs NEEDS names, and a publishing job waits, through `needs`, for every job before it.
- * - artifacts: each job downloads exactly the artifacts of DOWNLOADS, each by the ID a job hands on, never by a name,
- *   and right after a step that checks that ID; each job of HANDED_ON hands on the ID its step checked, which that step
- *   takes from its upload.
+ * What the workflows say:
+ * - permissions: release.yml grants none by default, and each of its jobs has exactly the permissions and the
+ *   environment of JOBS. So npm alone asks for an OIDC token inside the environment release, and attest runs outside
+ *   it.
+ * - order: each job needs the jobs NEEDS names and those whose outputs its downloads read, and a publishing job waits,
+ *   through `needs`, for every job before it.
+ * - artifacts: each job of either workflow downloads exactly the artifacts of DOWNLOADS, in their order, each by the ID
+ *   a job hands on, never by a name, and right after a step that checks that ID, which runs whenever its job does and
+ *   stops it when it fails; each job of HANDED_ON hands on the ID its step checked in the same way, which that step
+ *   takes from its upload; check.yml hands the ID of the programs on to the workflow that calls it (CALLED), and
+ *   release.yml's job check calls it.
  * - checksums: github runs `sha256sum --check --strict SHA256SUMS` before `gh release create`.
- * - pins: every action outside the repository is at a full commit SHA, with its version in a comment.
+ * - pins: every action of release.yml outside the repository is at a full commit SHA, with its version in a comment.
  *
- * What its scripts that decide do, each run with bash as the runner runs it, in a directory of its own:
+ * What their scripts that decide do, each run with bash as the runner runs it, in a directory of its own:
  * - the version job's script takes the versions of VERSIONS that are releases, with the right `prerelease`, and
  *   refuses the others;
- * - the scripts that check an artifact ID, of the steps of HANDED_ON and of the step before each download, take an ID
- *   of digits, which the former hand on, and refuse any other (ARTIFACT_IDS).
+ * - the scripts that check an artifact ID, of the steps of HANDED_ON and of the step before each download, take the
+ *   IDs of ARTIFACT_IDS that are one ID, which the former hand on, and refuse the others.
  *
  * The jobs run on Linux, so there the scripts must run. On macOS and Windows a script that cannot run as it does on
  * Linux (no bash, or a jq that ends its lines otherwise) is left out, and the check says so.
@@ -30,10 +35,12 @@
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 
 export const FILE = '.github/workflows/release.yml'
+/** The workflow release.yml calls as its job check, the gate, whose job binaries builds the programs of a release. */
+export const CHECK_FILE = '.github/workflows/check.yml'
 
 /** A step and a job as the rules read them; what the rules only compare stays as the parser gave it. */
 type Step = {
@@ -42,6 +49,9 @@ type Step = {
   run: string | undefined
   with: Record<string, unknown>
   env: Record<string, unknown>
+  /** its `if` and its `continue-on-error` */
+  condition: unknown
+  continueOnError: unknown
 }
 type Job = {
   needs: string[]
@@ -51,7 +61,13 @@ type Job = {
   uses: string | undefined
   steps: Step[]
 }
-export type Workflow = { permissions: unknown; jobs: Record<string, Job> }
+/** A workflow, with the file it was read from and what it hands on to a workflow that calls it (`workflow_call`). */
+export type Workflow = {
+  file: string
+  permissions: unknown
+  jobs: Record<string, Job>
+  called: Record<string, unknown>
+}
 
 /** What each job may do: its permissions, and the environment it waits in for the human's approval, if it has one. */
 const JOBS: Record<string, { permissions: Record<string, string>; environment?: string }> = {
@@ -63,8 +79,11 @@ const JOBS: Record<string, { permissions: Record<string, string>; environment?: 
   npm: { permissions: { contents: 'read', 'id-token': 'write' }, environment: 'release' },
 }
 
-/** The jobs a job needs itself, not only through another job. */
-const NEEDS: Record<string, string[]> = { attest: ['check', 'build'], github: ['attest'], npm: ['attest'] }
+/**
+ * The jobs a job needs itself, not only through another job, beside those whose outputs its downloads read (a job sees
+ * the outputs of those it needs itself only), which the rules of the artifacts hold.
+ */
+const NEEDS: Record<string, string[]> = { npm: ['attest'] }
 
 const CHECKSUMS = 'sha256sum --check --strict SHA256SUMS'
 const RELEASE = 'gh release create'
@@ -73,21 +92,28 @@ const RELEASE = 'gh release create'
 const PINNED = /^[\w.-]+\/[\w./-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$/
 
 /**
- * The artifacts each job downloads, in their order: each by the ID the job that uploaded it hands on, here or in the
- * job binaries of check.yml, which this workflow calls as its job check.
+ * The artifacts each job of the two workflows downloads, in their order: each by the ID the job that uploaded it hands
+ * on. release.yml's job check is check.yml, whose output binaries-id is the ID of the programs.
  */
-const DOWNLOADS: Record<string, string[]> = {
-  attest: ['${{ needs.build.outputs.forms-id }}', '${{ needs.check.outputs.binaries-id }}'],
-  github: ['${{ needs.attest.outputs.artifact-id }}'],
-  npm: ['${{ needs.build.outputs.package-id }}'],
+const DOWNLOADS: Record<string, Record<string, string[]>> = {
+  [FILE]: {
+    attest: ['${{ needs.build.outputs.forms-id }}', '${{ needs.check.outputs.binaries-id }}'],
+    github: ['${{ needs.attest.outputs.artifact-id }}'],
+    npm: ['${{ needs.build.outputs.package-id }}'],
+  },
+  [CHECK_FILE]: { 'try-binary': ['${{ needs.binaries.outputs.artifact-id }}'] },
 }
 
-/** The IDs the jobs of this workflow hand on: the output, the step that checks the ID, and the upload it comes from. */
+/** The IDs the jobs hand on: the output, the step that checks the ID, and the upload it comes from. */
 const HANDED_ON = [
-  { job: 'build', output: 'forms-id', step: 'forms-artifact', upload: 'upload-forms' },
-  { job: 'build', output: 'package-id', step: 'package-artifact', upload: 'upload-package' },
-  { job: 'attest', output: 'artifact-id', step: 'artifact', upload: 'upload' },
+  { file: FILE, job: 'build', output: 'forms-id', step: 'forms-artifact', upload: 'upload-forms' },
+  { file: FILE, job: 'build', output: 'package-id', step: 'package-artifact', upload: 'upload-package' },
+  { file: FILE, job: 'attest', output: 'artifact-id', step: 'artifact', upload: 'upload' },
+  { file: CHECK_FILE, job: 'binaries', output: 'artifact-id', step: 'artifact', upload: 'upload' },
 ]
+
+/** What check.yml hands on to release.yml, which calls it as its job check. */
+const CALLED: Record<string, string> = { 'binaries-id': '${{ jobs.binaries.outputs.artifact-id }}' }
 
 /**
  * A version of packages/hadley/package.json and the tag of the release, v<version> where none is given; `prerelease`
@@ -112,8 +138,10 @@ const VERSIONS: { version: unknown; tag?: string; prerelease?: boolean }[] = [
  */
 const ARTIFACT_IDS: { id: string; one?: true }[] = [
   { id: '1234567890', one: true },
+  { id: '7', one: true },
   { id: '' },
   { id: '12a' },
+  { id: '-1' },
   { id: '1,2' }, // two IDs, as the download takes them
   { id: '1\n2' },
 ]
@@ -121,25 +149,34 @@ const ARTIFACT_IDS: { id: string; one?: true }[] = [
 const show = (value: unknown): string => JSON.stringify(value) ?? 'absent'
 
 /**
- * The workflow of `text`, read with Bun's YAML parser. A part the rules read that is not of its kind stops the check.
+ * The workflow of `text`, the file `file`, read with Bun's YAML parser. A part the rules read that is not of its kind
+ * stops the check.
  */
-export function readWorkflow(text: string): Workflow {
+export function readWorkflow(text: string, file = FILE): Workflow {
   const mapping = (value: unknown, name: string): Record<string, unknown> => {
     if (value === undefined) return {}
     if (typeof value !== 'object' || value === null || Array.isArray(value))
-      throw new Error(`${FILE}: ${name} is not a mapping`)
+      throw new Error(`${file}: ${name} is not a mapping`)
     return value as Record<string, unknown>
   }
   const string = (value: unknown, name: string): string | undefined => {
-    if (value !== undefined && typeof value !== 'string') throw new Error(`${FILE}: ${name} is not a string`)
+    if (value !== undefined && typeof value !== 'string') throw new Error(`${file}: ${name} is not a string`)
     return value
   }
   const workflow = mapping(Bun.YAML.parse(text), 'the workflow')
+  // `workflow_call:` without outputs is null
+  const call = mapping(mapping(workflow.on, 'on').workflow_call ?? undefined, 'on.workflow_call')
+  const called = Object.fromEntries(
+    Object.entries(mapping(call.outputs, 'the outputs of workflow_call')).map(([name, output]) => [
+      name,
+      mapping(output, `the output ${name} of workflow_call`).value,
+    ]),
+  )
   const jobs: Record<string, Job> = {}
   for (const [name, value] of Object.entries(mapping(workflow.jobs, 'jobs'))) {
     const job = mapping(value, `job ${name}`)
     const steps = job.steps ?? []
-    if (!Array.isArray(steps)) throw new Error(`${FILE}: job ${name}: steps is not a list`)
+    if (!Array.isArray(steps)) throw new Error(`${file}: job ${name}: steps is not a list`)
     jobs[name] = {
       needs: [job.needs ?? []].flat().map((needed) => string(needed, `job ${name}: one of its needs`)!),
       permissions: job.permissions,
@@ -154,21 +191,26 @@ export function readWorkflow(text: string): Workflow {
           run: string(step.run, `job ${name}: run of step ${index + 1}`),
           with: mapping(step.with, `job ${name}: with of step ${index + 1}`),
           env: mapping(step.env, `job ${name}: env of step ${index + 1}`),
+          condition: step.if,
+          continueOnError: step['continue-on-error'],
         }
       }),
     }
   }
-  return { permissions: workflow.permissions, jobs }
+  return { file, permissions: workflow.permissions, jobs, called }
 }
 
-/** What `workflow`, whose text is `text`, no longer says; each problem names the job and the rule. */
-export function workflowProblems(workflow: Workflow, text: string): string[] {
+/**
+ * What `workflow`, release.yml, whose text is `text`, and `check`, the check.yml it calls, no longer say; each problem
+ * names the job and the rule.
+ */
+export function workflowProblems(workflow: Workflow, text: string, check: Workflow): string[] {
   const missing = Object.keys(JOBS).filter((name) => !Object.hasOwn(workflow.jobs, name))
   if (missing.length > 0) return missing.map((name) => `job ${name}: the workflow has no such job`)
   return [
     ...permissionProblems(workflow),
     ...orderProblems(workflow),
-    ...artifactProblems(workflow),
+    ...artifactProblems(workflow, check),
     ...checksumProblems(workflow),
     ...pinProblems(workflow, text),
   ]
@@ -218,6 +260,10 @@ function orderProblems(workflow: Workflow): string[] {
   return problems
 }
 
+/** How a problem names `job` of `workflow`: one of release.yml by its name, one of check.yml after the file's name. */
+const jobIn = (workflow: Workflow, job: string) =>
+  workflow.file === FILE ? `job ${job}` : `${basename(workflow.file)}: job ${job}`
+
 type Download = { job: string; id: unknown; what: string; download: Step; before: Step | undefined }
 
 /**
@@ -239,34 +285,65 @@ function downloadsOf(workflow: Workflow): Download[] {
 const checksId = (step: Step | undefined, id: string): step is Step & { run: string } =>
   step?.env.ARTIFACT_ID === id && step.run !== undefined
 
-function artifactProblems(workflow: Workflow): string[] {
+/**
+ * Whether `step` runs whenever its job does and stops the job when it fails: it has no `if`, no `continue-on-error`.
+ */
+const stopsItsJob = (step: Step) => step.condition === undefined && step.continueOnError === undefined
+const SKIPPABLE = 'has an if or continue-on-error, so its failure need not stop the job'
+
+/**
+ * The job whose output `${{ needs.<job>.outputs.<name> }}` reads; a job sees the outputs of the jobs it needs itself.
+ */
+const NEEDED = /^\$\{\{ needs\.([\w-]+)\.outputs\.[\w-]+ \}\}$/
+
+function artifactProblems(workflow: Workflow, check: Workflow): string[] {
   const problems: string[] = []
-  const downloads = downloadsOf(workflow)
-  for (const job of Object.keys(workflow.jobs)) {
-    const taken = downloads.filter((download) => download.job === job).map(({ what }) => what)
-    const expected = DOWNLOADS[job] ?? []
-    if (!isDeepStrictEqual(taken, expected))
-      problems.push(`job ${job}: it downloads ${show(taken)}, not ${show(expected)}`)
+  for (const flow of [workflow, check]) {
+    const downloads = downloadsOf(flow)
+    // a job that downloads must be there; one that is not there downloads nothing
+    for (const job of new Set([...Object.keys(DOWNLOADS[flow.file]!), ...Object.keys(flow.jobs)])) {
+      const taken = downloads.filter((download) => download.job === job).map(({ what }) => what)
+      const expected = DOWNLOADS[flow.file]![job] ?? []
+      if (!isDeepStrictEqual(taken, expected))
+        problems.push(`${jobIn(flow, job)}: it downloads ${show(taken)}, not ${show(expected)}`)
+    }
+    // a download without an ID is a problem above already
+    for (const { job, id, download, before } of downloads) {
+      if (typeof id !== 'string') continue
+      const where = jobIn(flow, job)
+      if (download.with.name !== undefined)
+        problems.push(`${where}: its download of ${id} also names an artifact, so it may take one of that name`)
+      if (!checksId(before, id))
+        problems.push(`${where}: the step right before its download of ${id} does not check that ID (ARTIFACT_ID)`)
+      else if (!stopsItsJob(before)) problems.push(`${where}: the step that checks the ID ${id} ${SKIPPABLE}`)
+      const needed = NEEDED.exec(id)?.[1]
+      if (needed !== undefined && !flow.jobs[job]!.needs.includes(needed))
+        problems.push(`${where}: it does not need ${needed}`)
+    }
   }
-  // a download without an ID is a problem above already
-  for (const { job, id, download, before } of downloads) {
-    if (typeof id !== 'string') continue
-    if (download.with.name !== undefined)
-      problems.push(`job ${job}: its download of ${id} also names an artifact, so it may take one of that name`)
-    if (!checksId(before, id))
-      problems.push(`job ${job}: the step right before its download of ${id} does not check that ID (ARTIFACT_ID)`)
-  }
-  for (const { job, output, step, upload } of HANDED_ON) {
-    const { outputs, steps } = workflow.jobs[job]!
+  for (const { file, job, output, step, upload } of HANDED_ON) {
+    const flow = file === FILE ? workflow : check
+    const where = jobIn(flow, job)
+    if (!Object.hasOwn(flow.jobs, job)) {
+      problems.push(`${where}: the workflow has no such job`)
+      continue
+    }
+    const { outputs, steps } = flow.jobs[job]!
+    const checking = steps.find(({ id }) => id === step)
     const checked = `\${{ steps.${step}.outputs.id }}`
     const uploaded = `\${{ steps.${upload}.outputs.artifact-id }}`
     if (outputs[output] !== checked)
-      problems.push(`job ${job}: its output ${output} is not the ID its step ${step} checked (${checked})`)
-    if (steps.find(({ id }) => id === step)?.env.ARTIFACT_ID !== uploaded)
-      problems.push(`job ${job}: its step ${step} does not take the ID of its upload as ARTIFACT_ID (${uploaded})`)
+      problems.push(`${where}: its output ${output} is not the ID its step ${step} checked (${checked})`)
+    if (checking?.env.ARTIFACT_ID !== uploaded)
+      problems.push(`${where}: its step ${step} does not take the ID of its upload as ARTIFACT_ID (${uploaded})`)
+    else if (!stopsItsJob(checking)) problems.push(`${where}: its step ${step} ${SKIPPABLE}`)
     if (!steps.find(({ id }) => id === upload)?.uses?.startsWith('actions/upload-artifact@'))
-      problems.push(`job ${job}: its step ${upload} does not upload an artifact`)
+      problems.push(`${where}: its step ${upload} does not upload an artifact`)
   }
+  for (const [name, value] of Object.entries(CALLED))
+    if (check.called[name] !== value)
+      problems.push(`${basename(CHECK_FILE)}: its output ${name} for the workflow that calls it is not ${value}`)
+  if (workflow.jobs.check!.uses !== `./${CHECK_FILE}`) problems.push(`job check: it does not call ${CHECK_FILE}`)
   return problems
 }
 
@@ -337,23 +414,23 @@ type Case = {
   output: string | undefined
 }
 
-/** What `script`, of the step that `step` names in `job`, does otherwise than `cases` say. */
-function scriptProblems(job: string, step: string, script: string, cases: Case[]): string[] {
+/** What `script`, of the step that `step` names in the job `where` names, does otherwise than `cases` say. */
+function scriptProblems(where: string, step: string, script: string, cases: Case[]): string[] {
   const told = ({ failed, output }: Ending) => `${failed ? 'a failure' : 'success'} and the output ${show(output)}`
   return cases.flatMap(({ given, variables, files = {}, output }) => {
     const ending = runScript(script, variables, files)
     const expected = output === undefined ? { failed: true, output: '' } : { failed: false, output }
     return isDeepStrictEqual(ending, expected)
       ? []
-      : [`job ${job}: given ${given}, the script of ${step} ends with ${told(ending)}, not ${told(expected)}`]
+      : [`${where}: given ${given}, the script of ${step} ends with ${told(ending)}, not ${told(expected)}`]
   })
 }
 
 /** What the script of the step `id` of `job` does otherwise than `cases` say; a step without a script is a problem. */
 function stepProblems(workflow: Workflow, job: string, id: string, cases: Case[]): string[] {
   const script = workflow.jobs[job]?.steps.find((step) => step.id === id)?.run
-  if (script === undefined) return [`job ${job}: it has no step ${id} with a script`]
-  return scriptProblems(job, `its step ${id}`, script, cases)
+  if (script === undefined) return [`${jobIn(workflow, job)}: it has no step ${id} with a script`]
+  return scriptProblems(jobIn(workflow, job), `its step ${id}`, script, cases)
 }
 
 /** The cases of ARTIFACT_IDS for a script that checks an ID, and hands it on where `handsOn` says so. */
@@ -379,7 +456,8 @@ function obstacle(command: string): string | undefined {
 export type ScriptCheck = {
   name: string
   obstacle: () => string | undefined
-  problems: (workflow: Workflow) => string[]
+  /** what the scripts of `workflow`, release.yml, and of `check`, the check.yml it calls, do wrong */
+  problems: (workflow: Workflow, check: Workflow) => string[]
 }
 
 export const versionScript: ScriptCheck = {
@@ -404,25 +482,34 @@ export const artifactScript: ScriptCheck = {
   name: 'the scripts that check the ID of an artifact',
   obstacle: () => obstacle('echo 1'),
   // a step before a download that checks no ID is a problem of artifactProblems
-  problems: (workflow) => [
-    ...HANDED_ON.flatMap(({ job, step }) => stepProblems(workflow, job, step, idCases(true))),
-    ...downloadsOf(workflow).flatMap(({ job, id, before }) =>
-      typeof id === 'string' && checksId(before, id)
-        ? scriptProblems(job, `the step before its download of ${id}`, before.run, idCases(false))
-        : [],
+  problems: (workflow, check) => [
+    ...HANDED_ON.flatMap(({ file, job, step }) =>
+      stepProblems(file === FILE ? workflow : check, job, step, idCases(true)),
+    ),
+    ...[workflow, check].flatMap((flow) =>
+      downloadsOf(flow).flatMap(({ job, id, before }) =>
+        typeof id === 'string' && checksId(before, id)
+          ? scriptProblems(jobIn(flow, job), `the step before its download of ${id}`, before.run, idCases(false))
+          : [],
+      ),
     ),
   ],
 }
 
+/** The checks of scripts that main runs. */
+export const SCRIPT_CHECKS = [versionScript, artifactScript]
+
 export function main(): number {
   const problems: string[] = []
   try {
-    const text = readFileSync(join(import.meta.dirname, '..', FILE), 'utf8')
+    const read = (file: string) => readFileSync(join(import.meta.dirname, '..', file), 'utf8')
+    const text = read(FILE)
     const workflow = readWorkflow(text)
-    problems.push(...workflowProblems(workflow, text))
-    for (const script of [versionScript, artifactScript]) {
+    const check = readWorkflow(read(CHECK_FILE), CHECK_FILE)
+    problems.push(...workflowProblems(workflow, text, check))
+    for (const script of SCRIPT_CHECKS) {
       const reason = script.obstacle()
-      if (reason === undefined) problems.push(...script.problems(workflow))
+      if (reason === undefined) problems.push(...script.problems(workflow, check))
       else if (process.platform === 'linux') throw new Error(`${script.name} cannot run: ${reason}`)
       else console.log(`check-release: ${script.name} is left out: ${reason}`)
     }
@@ -431,7 +518,7 @@ export function main(): number {
     return 2
   }
   if (problems.length > 0) {
-    console.log(`what ${FILE} no longer holds:\n${problems.join('\n')}`)
+    console.log(`what ${FILE} and ${CHECK_FILE} no longer hold:\n${problems.join('\n')}`)
     return 1
   }
   return 0
