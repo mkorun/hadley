@@ -1,12 +1,13 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 import {
   CHECK_FILE,
   FILE,
-  SCRIPT_CHECKS,
   artifactScript,
+  main,
   readWorkflow,
   versionScript,
   workflowProblems,
@@ -79,6 +80,19 @@ describe('the release workflow', { skip: underNode }, () => {
     assert.throws(() => readWorkflow('on: { workflow_call: { outputs: { id: 1 } } }', CHECK_FILE), {
       message: `${CHECK_FILE}: the output id of workflow_call is not a mapping`,
     })
+  })
+
+  it('reads `on` in each of its forms', () => {
+    for (const on of ['push', '[push]', '{ push: null }']) assert.deepEqual(readWorkflow(`on: ${on}`).called, {})
+    assert.deepEqual(readWorkflow('on: { workflow_call: null }').called, {})
+  })
+
+  it("reads a step's if and continue-on-error", () => {
+    const [first, second] = readWorkflow(
+      'jobs: { build: { steps: [{ if: always(), run: ls }, { continue-on-error: true, run: ls }] } }',
+    ).jobs.build!.steps
+    assert.equal(first!.condition, 'always()')
+    assert.equal(second!.continueOnError, true)
   })
 
   describe('permissions', () => {
@@ -314,6 +328,17 @@ describe('the release workflow', { skip: underNode }, () => {
             '(${{ steps.upload-package.outputs.artifact-id }})',
         ],
       )
+      assert.deepEqual(
+        problemsAfter(
+          (workflow) =>
+            (step(workflow, 'build', 'package-artifact').env.ARTIFACT_ID =
+              '${{ steps.upload-forms.outputs.artifact-id }}'),
+        ),
+        [
+          'job build: its step package-artifact does not take the ID of its upload as ARTIFACT_ID ' +
+            '(${{ steps.upload-package.outputs.artifact-id }})',
+        ],
+      )
     })
 
     it('makes attest hand on the ID its step artifact checked, which is that of its upload', () => {
@@ -321,7 +346,8 @@ describe('the release workflow', { skip: underNode }, () => {
       assert.deepEqual(
         problemsAfter((workflow) => (workflow.jobs.attest!.outputs['artifact-id'] = unchecked)),
         [
-          'job attest: its output artifact-id is not the ID its step artifact checked (${{ steps.artifact.outputs.id }})',
+          'job attest: its output artifact-id is not the ID its step artifact checked ' +
+            '(${{ steps.artifact.outputs.id }})',
         ],
       )
       assert.deepEqual(
@@ -567,10 +593,6 @@ describe('the release workflow', { skip: underNode }, () => {
       `job attest: given the artifact ID ${id}, the script of its step artifact ends with success and the output ` +
       `${output}, not a failure and the output ""`
 
-    it('is run by the gate, with the script of the version job', () => {
-      assert.deepEqual(SCRIPT_CHECKS, [versionScript, artifactScript])
-    })
-
     it('hands on an ID of digits and refuses any other', () => {
       assert.deepEqual(artifactScript.problems(readWorkflow(text), readWorkflow(checkText, CHECK_FILE)), [])
     })
@@ -600,7 +622,7 @@ describe('the release workflow', { skip: underNode }, () => {
       )
     })
 
-    it('takes an ID of any length', () => {
+    it('takes an ID of one digit as of ten', () => {
       const refuses = (id: string, output: string) =>
         `job attest: given the artifact ID ${id}, the script of its step artifact ends with a failure and the output ` +
         `"", not success and the output ${output}`
@@ -703,6 +725,73 @@ describe('the release workflow', { skip: underNode }, () => {
             [ends('"1234567890"', refused, passed, where, id), ends('"7"', refused, passed, where, id)],
           )
       })
+    })
+  })
+
+  describe('as the gate runs it', () => {
+    /** What main ends with in a copy of the workflows, after `change` to the text of release.yml; it prints nothing. */
+    const mainAfter = (change: (text: string) => string) => {
+      const root = mkdtempSync(join(tmpdir(), 'check-release-'))
+      const { log, error } = console
+      console.log = console.error = () => {}
+      try {
+        for (const [file, content] of [
+          [FILE, change(text)],
+          [CHECK_FILE, checkText],
+        ] as const) {
+          mkdirSync(dirname(join(root, file)), { recursive: true })
+          writeFileSync(join(root, file), content)
+        }
+        return main(root)
+      } finally {
+        Object.assign(console, { log, error })
+        rmSync(root, { recursive: true, force: true })
+      }
+    }
+    const guard = 'if [[ ! "$ARTIFACT_ID" =~ ^[0-9]+$ ]]; then'
+    const ofGuard = '        env:\n          ARTIFACT_ID: ${{ needs.attest.outputs.artifact-id }}\n'
+
+    it('ends with 0 when every rule holds', () => {
+      assert.equal(
+        mainAfter((text) => text),
+        0,
+      )
+    })
+
+    it('ends with 1 when a rule of the workflow does not hold', () => {
+      assert.equal(
+        mainAfter((text) => replaced(text, ofGuard, `        continue-on-error: true\n${ofGuard}`)),
+        1,
+      )
+    })
+
+    it(
+      'ends with 1 when a script that checks an ID does not hold',
+      { skip: artifactScript.obstacle() ?? false },
+      () => {
+        assert.equal(
+          mainAfter((text) => text.replaceAll(guard, 'if false; then')),
+          1,
+        )
+      },
+    )
+
+    it(
+      'ends with 1 when the script of the version job does not hold',
+      { skip: versionScript.obstacle() ?? false },
+      () => {
+        assert.equal(
+          mainAfter((text) => replaced(text, 'if [[ ! "$version" =~ $canonical ]]', 'if false')),
+          1,
+        )
+      },
+    )
+
+    it('ends with 2 when the workflow cannot be read', () => {
+      assert.equal(
+        mainAfter(() => 'jobs: [build]'),
+        2,
+      )
     })
   })
 })

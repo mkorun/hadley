@@ -1,8 +1,8 @@
 #!/usr/bin/env bun
 /**
  * Holds the rules below of .github/workflows/release.yml (its head says why), and of check.yml where release.yml takes
- * an artifact from it, so that a change which takes one of them out stops at the gate. The workflows are read with
- * Bun's YAML parser.
+ * an artifact from it, so that a change which takes one of them out by mistake stops at the gate. The workflows are
+ * read with Bun's YAML parser.
  *
  *   bun scripts/check-release.ts
  *
@@ -26,8 +26,12 @@
  * - the scripts that check an artifact ID, of the steps of HANDED_ON and of the step before each download, take the
  *   IDs of ARTIFACT_IDS that are one ID, which the former hand on, and refuse the others.
  *
- * The jobs run on Linux, so there the scripts must run. On macOS and Windows a script that cannot run as it does on
- * Linux (no bash, or a jq that ends its lines otherwise) is left out, and the check says so.
+ * What it does not model, as it guards against mistakes, not against a change made to get round it: a condition on a
+ * download or on any other step than the one that checks, the shell a step runs in, the order of the steps of a job
+ * that hands on an ID, and the paths an artifact is uploaded from and downloaded to.
+ *
+ * The scripts run as the Linux runner runs them, so there they must run. On macOS and Windows a script that cannot run
+ * as it does on Linux (no bash, or a jq that ends its lines otherwise) is left out, and the check says so.
  *
  * Exit status: 0 everything holds, 1 something does not, 2 the workflow could not be read or, on Linux, a script
  * could not be run.
@@ -164,8 +168,12 @@ export function readWorkflow(text: string, file = FILE): Workflow {
     return value
   }
   const workflow = mapping(Bun.YAML.parse(text), 'the workflow')
-  // `workflow_call:` without outputs is null
-  const call = mapping(mapping(workflow.on, 'on').workflow_call ?? undefined, 'on.workflow_call')
+  // only `on` as a mapping can name workflow_call, not an event's name or a list of them; without outputs it is null
+  const on = workflow.on
+  const call =
+    typeof on === 'object' && on !== null && !Array.isArray(on)
+      ? mapping((on as Record<string, unknown>).workflow_call ?? undefined, 'on.workflow_call')
+      : {}
   const called = Object.fromEntries(
     Object.entries(mapping(call.outputs, 'the outputs of workflow_call')).map(([name, output]) => [
       name,
@@ -496,18 +504,16 @@ export const artifactScript: ScriptCheck = {
   ],
 }
 
-/** The checks of scripts that main runs. */
-export const SCRIPT_CHECKS = [versionScript, artifactScript]
-
-export function main(): number {
+/** What the check finds in the repository at `root`: 0 everything holds, 1 something does not, 2 it could not check. */
+export function main(root = join(import.meta.dirname, '..')): number {
   const problems: string[] = []
   try {
-    const read = (file: string) => readFileSync(join(import.meta.dirname, '..', file), 'utf8')
+    const read = (file: string) => readFileSync(join(root, file), 'utf8')
     const text = read(FILE)
     const workflow = readWorkflow(text)
     const check = readWorkflow(read(CHECK_FILE), CHECK_FILE)
     problems.push(...workflowProblems(workflow, text, check))
-    for (const script of SCRIPT_CHECKS) {
+    for (const script of [versionScript, artifactScript]) {
       const reason = script.obstacle()
       if (reason === undefined) problems.push(...script.problems(workflow, check))
       else if (process.platform === 'linux') throw new Error(`${script.name} cannot run: ${reason}`)
