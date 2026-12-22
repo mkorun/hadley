@@ -9,14 +9,17 @@
  * - permissions: the workflow grants none by default, and each job has exactly the permissions and the environment of
  *   JOBS. So npm alone asks for an OIDC token inside the environment release, and attest runs outside it.
  * - order: each job needs the jobs NEEDS names, and a publishing job waits, through `needs`, for every job before it.
- * - artifacts: github downloads by the ID attest hands on, which attest's step artifact takes from its upload.
+ * - artifacts: each job downloads exactly the artifacts of DOWNLOADS, each by the ID a job hands on, never by a name,
+ *   and right after a step that checks that ID; each job of HANDED_ON hands on the ID its step checked, which that step
+ *   takes from its upload.
  * - checksums: github runs `sha256sum --check --strict SHA256SUMS` before `gh release create`.
  * - pins: every action outside the repository is at a full commit SHA, with its version in a comment.
  *
- * What two of its scripts do, each run with bash as the runner runs it, in a directory of its own:
+ * What its scripts that decide do, each run with bash as the runner runs it, in a directory of its own:
  * - the version job's script takes the versions of VERSIONS that are releases, with the right `prerelease`, and
  *   refuses the others;
- * - the script of attest's step artifact hands on an ID of digits, and refuses any other (ARTIFACT_IDS).
+ * - the scripts that check an artifact ID, of the steps of HANDED_ON and of the step before each download, take an ID
+ *   of digits, which the former hand on, and refuse any other (ARTIFACT_IDS).
  *
  * The jobs run on Linux, so there the scripts must run. On macOS and Windows a script that cannot run as it does on
  * Linux (no bash, or a jq that ends its lines otherwise) is left out, and the check says so.
@@ -61,7 +64,7 @@ const JOBS: Record<string, { permissions: Record<string, string>; environment?: 
 }
 
 /** The jobs a job needs itself, not only through another job. */
-const NEEDS: Record<string, string[]> = { attest: ['build'], github: ['attest'], npm: ['attest'] }
+const NEEDS: Record<string, string[]> = { attest: ['check', 'build'], github: ['attest'], npm: ['attest'] }
 
 const CHECKSUMS = 'sha256sum --check --strict SHA256SUMS'
 const RELEASE = 'gh release create'
@@ -69,10 +72,22 @@ const RELEASE = 'gh release create'
 /** An action outside the repository as a line `uses:` must have it: a full commit SHA, its version in a comment. */
 const PINNED = /^[\w.-]+\/[\w./-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$/
 
-/** How github, attest and attest's step artifact hand the ID of the uploaded artifact on, each from the one before. */
-const ID_OF_UPLOAD = '${{ steps.upload.outputs.artifact-id }}'
-const ID_OF_STEP = '${{ steps.artifact.outputs.id }}'
-const ID_OF_ATTEST = '${{ needs.attest.outputs.artifact-id }}'
+/**
+ * The artifacts each job downloads, in their order: each by the ID the job that uploaded it hands on, here or in the
+ * job binaries of check.yml, which this workflow calls as its job check.
+ */
+const DOWNLOADS: Record<string, string[]> = {
+  attest: ['${{ needs.build.outputs.forms-id }}', '${{ needs.check.outputs.binaries-id }}'],
+  github: ['${{ needs.attest.outputs.artifact-id }}'],
+  npm: ['${{ needs.build.outputs.package-id }}'],
+}
+
+/** The IDs the jobs of this workflow hand on: the output, the step that checks the ID, and the upload it comes from. */
+const HANDED_ON = [
+  { job: 'build', output: 'forms-id', step: 'forms-artifact', upload: 'upload-forms' },
+  { job: 'build', output: 'package-id', step: 'package-artifact', upload: 'upload-package' },
+  { job: 'attest', output: 'artifact-id', step: 'artifact', upload: 'upload' },
+]
 
 /**
  * A version of packages/hadley/package.json and the tag of the release, v<version> where none is given; `prerelease`
@@ -91,7 +106,10 @@ const VERSIONS: { version: unknown; tag?: string; prerelease?: boolean }[] = [
   { version: '1.0.0', tag: 'v1.0.1' },
 ]
 
-/** What the upload may give for the ID of its artifact; `one` where it is one ID, which the script hands on. */
+/**
+ * What a step may be given for the ID of an artifact; `one` where it is one ID, which a step of HANDED_ON hands on and
+ * the step before a download lets pass.
+ */
 const ARTIFACT_IDS: { id: string; one?: true }[] = [
   { id: '1234567890', one: true },
   { id: '' },
@@ -200,22 +218,55 @@ function orderProblems(workflow: Workflow): string[] {
   return problems
 }
 
+type Download = { job: string; id: unknown; what: string; download: Step; before: Step | undefined }
+
+/**
+ * Each download of the workflow: its job, the ID it takes, what it takes in words (the ID, else the name), and the
+ * step right before it, if there is one.
+ */
+function downloadsOf(workflow: Workflow): Download[] {
+  return Object.entries(workflow.jobs).flatMap(([job, { steps }]) =>
+    steps.flatMap((download, index) => {
+      if (!download.uses?.startsWith('actions/download-artifact@')) return []
+      const id = download.with['artifact-ids']
+      const what = typeof id === 'string' ? id : `the artifact named ${show(download.with.name)}`
+      return [{ job, id, what, download, before: steps[index - 1] }]
+    }),
+  )
+}
+
+/** Whether `step` checks the ID `id` of a download: it takes it as ARTIFACT_ID and runs a script. */
+const checksId = (step: Step | undefined, id: string): step is Step & { run: string } =>
+  step?.env.ARTIFACT_ID === id && step.run !== undefined
+
 function artifactProblems(workflow: Workflow): string[] {
   const problems: string[] = []
-  const github = workflow.jobs.github!
-  const attest = workflow.jobs.attest!
-  const downloads = github.steps.filter((step) => step.uses?.startsWith('actions/download-artifact@'))
-  const byId = (step: Step) => step.with['artifact-ids'] === ID_OF_ATTEST && step.with.name === undefined
-  if (downloads.length === 0 || !downloads.every(byId))
-    problems.push(
-      `job github: it does not download its artifact by the ID attest hands on, without a name (${ID_OF_ATTEST})`,
-    )
-  if (attest.outputs['artifact-id'] !== ID_OF_STEP)
-    problems.push(`job attest: its output artifact-id is not the ID its step artifact checked (${ID_OF_STEP})`)
-  if (attest.steps.find((step) => step.id === 'artifact')?.env.ARTIFACT_ID !== ID_OF_UPLOAD)
-    problems.push(`job attest: its step artifact does not take the ID of its upload as ARTIFACT_ID (${ID_OF_UPLOAD})`)
-  if (!attest.steps.find((step) => step.id === 'upload')?.uses?.startsWith('actions/upload-artifact@'))
-    problems.push('job attest: its step upload does not upload an artifact')
+  const downloads = downloadsOf(workflow)
+  for (const job of Object.keys(workflow.jobs)) {
+    const taken = downloads.filter((download) => download.job === job).map(({ what }) => what)
+    const expected = DOWNLOADS[job] ?? []
+    if (!isDeepStrictEqual(taken, expected))
+      problems.push(`job ${job}: it downloads ${show(taken)}, not ${show(expected)}`)
+  }
+  // a download without an ID is a problem above already
+  for (const { job, id, download, before } of downloads) {
+    if (typeof id !== 'string') continue
+    if (download.with.name !== undefined)
+      problems.push(`job ${job}: its download of ${id} also names an artifact, so it may take one of that name`)
+    if (!checksId(before, id))
+      problems.push(`job ${job}: the step right before its download of ${id} does not check that ID (ARTIFACT_ID)`)
+  }
+  for (const { job, output, step, upload } of HANDED_ON) {
+    const { outputs, steps } = workflow.jobs[job]!
+    const checked = `\${{ steps.${step}.outputs.id }}`
+    const uploaded = `\${{ steps.${upload}.outputs.artifact-id }}`
+    if (outputs[output] !== checked)
+      problems.push(`job ${job}: its output ${output} is not the ID its step ${step} checked (${checked})`)
+    if (steps.find(({ id }) => id === step)?.env.ARTIFACT_ID !== uploaded)
+      problems.push(`job ${job}: its step ${step} does not take the ID of its upload as ARTIFACT_ID (${uploaded})`)
+    if (!steps.find(({ id }) => id === upload)?.uses?.startsWith('actions/upload-artifact@'))
+      problems.push(`job ${job}: its step ${upload} does not upload an artifact`)
+  }
   return problems
 }
 
@@ -286,18 +337,32 @@ type Case = {
   output: string | undefined
 }
 
-function scriptProblems(workflow: Workflow, job: string, id: string, cases: Case[]): string[] {
-  const script = workflow.jobs[job]?.steps.find((step) => step.id === id)?.run
-  if (script === undefined) return [`job ${job}: it has no step ${id} with a script`]
+/** What `script`, of the step that `step` names in `job`, does otherwise than `cases` say. */
+function scriptProblems(job: string, step: string, script: string, cases: Case[]): string[] {
   const told = ({ failed, output }: Ending) => `${failed ? 'a failure' : 'success'} and the output ${show(output)}`
   return cases.flatMap(({ given, variables, files = {}, output }) => {
     const ending = runScript(script, variables, files)
     const expected = output === undefined ? { failed: true, output: '' } : { failed: false, output }
     return isDeepStrictEqual(ending, expected)
       ? []
-      : [`job ${job}: given ${given}, the script of its step ${id} ends with ${told(ending)}, not ${told(expected)}`]
+      : [`job ${job}: given ${given}, the script of ${step} ends with ${told(ending)}, not ${told(expected)}`]
   })
 }
+
+/** What the script of the step `id` of `job` does otherwise than `cases` say; a step without a script is a problem. */
+function stepProblems(workflow: Workflow, job: string, id: string, cases: Case[]): string[] {
+  const script = workflow.jobs[job]?.steps.find((step) => step.id === id)?.run
+  if (script === undefined) return [`job ${job}: it has no step ${id} with a script`]
+  return scriptProblems(job, `its step ${id}`, script, cases)
+}
+
+/** The cases of ARTIFACT_IDS for a script that checks an ID, and hands it on where `handsOn` says so. */
+const idCases = (handsOn: boolean): Case[] =>
+  ARTIFACT_IDS.map(({ id, one }) => ({
+    given: `the artifact ID ${show(id)}`,
+    variables: { ARTIFACT_ID: id },
+    output: one ? (handsOn ? `id=${id}\n` : '') : undefined,
+  }))
 
 /**
  * Why bash does not run `command` here as on the Linux runner, where it prints the line 1; `undefined` where it does.
@@ -322,7 +387,7 @@ export const versionScript: ScriptCheck = {
   // it reads the version with jq and takes the line as jq writes it on Linux, ended by \n alone
   obstacle: () => obstacle('echo 1') ?? obstacle('jq --null-input 1'),
   problems: (workflow) =>
-    scriptProblems(
+    stepProblems(
       workflow,
       'version',
       'version',
@@ -336,19 +401,17 @@ export const versionScript: ScriptCheck = {
 }
 
 export const artifactScript: ScriptCheck = {
-  name: "the script of attest's step artifact",
+  name: 'the scripts that check the ID of an artifact',
   obstacle: () => obstacle('echo 1'),
-  problems: (workflow) =>
-    scriptProblems(
-      workflow,
-      'attest',
-      'artifact',
-      ARTIFACT_IDS.map(({ id, one }) => ({
-        given: `the artifact ID ${show(id)}`,
-        variables: { ARTIFACT_ID: id },
-        output: one ? `id=${id}\n` : undefined,
-      })),
+  // a step before a download that checks no ID is a problem of artifactProblems
+  problems: (workflow) => [
+    ...HANDED_ON.flatMap(({ job, step }) => stepProblems(workflow, job, step, idCases(true))),
+    ...downloadsOf(workflow).flatMap(({ job, id, before }) =>
+      typeof id === 'string' && checksId(before, id)
+        ? scriptProblems(job, `the step before its download of ${id}`, before.run, idCases(false))
+        : [],
     ),
+  ],
 }
 
 export function main(): number {

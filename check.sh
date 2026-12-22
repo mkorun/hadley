@@ -83,7 +83,7 @@ bun scripts/check-links.ts
 # docs/facts.lima, which hadley.sh reads its versions from.
 bun scripts/facts.ts --check
 
-# What .github/workflows/release.yml guarantees; it runs two of the workflow's scripts, on Linux with bash and jq.
+# What .github/workflows/release.yml guarantees; it runs the workflow's scripts that decide, on Linux with bash and jq.
 bun scripts/check-release.ts
 
 # Catches files that tests leave in TMPDIR; a test that writes elsewhere is outside this check.

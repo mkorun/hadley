@@ -4,8 +4,9 @@
 # package as npm installs it, each on Bun and on the job's Node.js. Each system also gets exiftool, which the tests use,
 # and the Noto fonts of the og images. check.sh is a Bash script; on Windows it runs in Git Bash. A system that fails
 # does not stop the others, and fails the run. The programs of a release (scripts/build-binary.ts) are built once on
-# Linux and each runs the smoke test on its own system; release.yml publishes these same files. A new push cancels the
-# run before it. Every action is pinned to a commit.
+# Linux and each runs the smoke test on its own system; release.yml publishes these same files: the job binaries hands
+# on the ID of their artifact, and try-binary and release.yml download that ID, each after checking that it received
+# one decimal ID. A new push cancels the run before it. Every action is pinned to a commit.
 name: check
 
 on:
@@ -13,6 +14,10 @@ on:
     branches: [main]
   pull_request:
   workflow_call:
+    outputs:
+      binaries-id:
+        description: The ID of the artifact binaries, the programs of a release
+        value: ${{ jobs.binaries.outputs.artifact-id }}
 
 permissions:
   contents: read
@@ -101,6 +106,8 @@ jobs:
   binaries:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    outputs:
+      artifact-id: ${{ steps.artifact.outputs.id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -111,13 +118,23 @@ jobs:
         timeout-minutes: 5
       - run: mise exec go -- bun scripts/build-binary.ts "$RUNNER_TEMP/binaries"
         timeout-minutes: 20
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         timeout-minutes: 5
         with:
           name: binaries
           path: ${{ runner.temp }}/binaries
           if-no-files-found: error
           retention-days: 3
+      - id: artifact
+        run: |
+          if [[ ! "$ARTIFACT_ID" =~ ^[0-9]+$ ]]; then
+            printf 'expected one decimal ID of the artifact binaries, found %q\n' "$ARTIFACT_ID" >&2
+            exit 1
+          fi
+          echo "id=$ARTIFACT_ID" >> "$GITHUB_OUTPUT"
+        env:
+          ARTIFACT_ID: ${{ steps.upload.outputs.artifact-id }}
 
   try-binary:
     needs: binaries
@@ -142,11 +159,20 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/tools
         timeout-minutes: 10
+      - run: |
+          if [[ ! "$ARTIFACT_ID" =~ ^[0-9]+$ ]]; then
+            printf 'expected one decimal ID of the artifact binaries from the job binaries, found %q\n' "$ARTIFACT_ID" >&2
+            exit 1
+          fi
+        env:
+          ARTIFACT_ID: ${{ needs.binaries.outputs.artifact-id }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         timeout-minutes: 5
         with:
-          name: binaries
+          artifact-ids: ${{ needs.binaries.outputs.artifact-id }}
           path: binaries
+          # One artifact, whose files go into the path itself.
+          merge-multiple: true
       - run: mise exec go -- go test -count=1 ./...
         working-directory: services/launcher
         timeout-minutes: 5

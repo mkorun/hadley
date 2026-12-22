@@ -121,10 +121,14 @@ describe('the release workflow', { skip: underNode }, () => {
   })
 
   describe('order', () => {
-    it('makes attest need build', () => {
+    it('makes attest need check and build, whose artifacts it downloads', () => {
       assert.deepEqual(
         problemsAfter((workflow) => (workflow.jobs.attest!.needs = [])),
-        ['job attest: it does not need build', 'job github: it publishes without waiting for check, build'],
+        [
+          'job attest: it does not need check',
+          'job attest: it does not need build',
+          'job github: it publishes without waiting for check, build',
+        ],
       )
     })
 
@@ -141,28 +145,97 @@ describe('the release workflow', { skip: underNode }, () => {
 
     it('lets nothing publish without the jobs before it', () => {
       assert.deepEqual(
-        problemsAfter((workflow) => (workflow.jobs.build!.needs = [])),
-        ['job github: it publishes without waiting for check', 'job npm: it publishes without waiting for check'],
+        problemsAfter((workflow) => {
+          workflow.jobs.build!.needs = []
+          workflow.jobs.attest!.needs = ['build']
+        }),
+        [
+          'job attest: it does not need check',
+          'job github: it publishes without waiting for check',
+          'job npm: it publishes without waiting for check',
+        ],
       )
     })
   })
 
   describe('artifacts', () => {
-    const notById =
-      'job github: it does not download its artifact by the ID attest hands on, without a name ' +
-      '(${{ needs.attest.outputs.artifact-id }})'
+    const ofAttest = '${{ needs.attest.outputs.artifact-id }}'
+    const ofBuild = '${{ needs.build.outputs.package-id }}'
+    /** The index of the download of `job` that takes `id`. */
+    const download = (workflow: Workflow, job: string, id: string) =>
+      workflow.jobs[job]!.steps.findIndex((step) => step.with['artifact-ids'] === id)
 
-    it('makes github download by the ID attest hands on, not by a name', () => {
+    it('makes each job download by the ID a job hands on, not by a name', () => {
       assert.deepEqual(
-        problemsAfter((workflow) => (workflow.jobs.github!.steps[0]!.with = { name: 'release', path: 'release' })),
-        [notById],
+        problemsAfter((workflow) => {
+          workflow.jobs.github!.steps[download(workflow, 'github', ofAttest)]!.with = {
+            name: 'release',
+            path: 'release',
+          }
+        }),
+        [`job github: it downloads ["the artifact named \\"release\\""], not ["${ofAttest}"]`],
       )
       assert.deepEqual(
-        problemsAfter((workflow) => (workflow.jobs.github!.steps[0]!.with.name = 'release')),
-        [notById],
+        problemsAfter((workflow) => {
+          workflow.jobs.github!.steps[download(workflow, 'github', ofAttest)]!.with.name = 'release'
+        }),
+        [`job github: its download of ${ofAttest} also names an artifact, so it may take one of that name`],
       )
+    })
+
+    it('makes each job download exactly its artifacts, in their order', () => {
+      const binaries = '${{ needs.check.outputs.binaries-id }}'
       // the copy has a `uses:` less than the text then, which the check names too
-      assert.ok(problemsAfter((workflow) => workflow.jobs.github!.steps.shift()).includes(notById))
+      assert.ok(
+        problemsAfter((workflow) =>
+          workflow.jobs.attest!.steps.splice(download(workflow, 'attest', binaries), 1),
+        ).includes(
+          `job attest: it downloads ["\${{ needs.build.outputs.forms-id }}"], ` +
+            `not ["\${{ needs.build.outputs.forms-id }}","${binaries}"]`,
+        ),
+      )
+      assert.ok(
+        problemsAfter((workflow) => workflow.jobs.build!.steps.push({ ...workflow.jobs.npm!.steps.at(-2)! })).includes(
+          `job build: it downloads ["${ofBuild}"], not []`,
+        ),
+      )
+    })
+
+    it('checks the ID right before each download', () => {
+      const unchecked = `job npm: the step right before its download of ${ofBuild} does not check that ID (ARTIFACT_ID)`
+      assert.deepEqual(
+        problemsAfter((workflow) => workflow.jobs.npm!.steps.splice(download(workflow, 'npm', ofBuild) - 1, 1)),
+        [unchecked],
+      )
+      assert.deepEqual(
+        problemsAfter((workflow) => (workflow.jobs.npm!.steps[download(workflow, 'npm', ofBuild) - 1]!.env = {})),
+        [unchecked],
+      )
+      assert.deepEqual(
+        problemsAfter(
+          (workflow) => (workflow.jobs.npm!.steps[download(workflow, 'npm', ofBuild) - 1]!.run = undefined),
+        ),
+        [unchecked],
+      )
+    })
+
+    it('makes build hand on the IDs its steps checked, which are those of its uploads', () => {
+      assert.deepEqual(
+        problemsAfter(
+          (workflow) => (workflow.jobs.build!.outputs['forms-id'] = '${{ steps.upload-forms.outputs.artifact-id }}'),
+        ),
+        [
+          'job build: its output forms-id is not the ID its step forms-artifact checked ' +
+            '(${{ steps.forms-artifact.outputs.id }})',
+        ],
+      )
+      assert.deepEqual(
+        problemsAfter((workflow) => (step(workflow, 'build', 'package-artifact').env = {})),
+        [
+          'job build: its step package-artifact does not take the ID of its upload as ARTIFACT_ID ' +
+            '(${{ steps.upload-package.outputs.artifact-id }})',
+        ],
+      )
     })
 
     it('makes attest hand on the ID its step artifact checked, which is that of its upload', () => {
@@ -343,7 +416,7 @@ describe('the release workflow', { skip: underNode }, () => {
     })
   })
 
-  describe("the script of attest's step artifact", { skip: artifactScript.obstacle() ?? false }, () => {
+  describe('the scripts that check the ID of an artifact', { skip: artifactScript.obstacle() ?? false }, () => {
     const artifactProblemsAfter = (change: (script: string) => string) =>
       scriptProblemsAfter(artifactScript, 'attest', 'artifact', change)
     const handsOn = (id: string, output: string) =>
@@ -377,6 +450,57 @@ describe('the release workflow', { skip: underNode }, () => {
       const workflow = readWorkflow(text)
       step(workflow, 'attest', 'artifact').run = undefined
       assert.deepEqual(artifactScript.problems(workflow), ['job attest: it has no step artifact with a script'])
+    })
+
+    it('checks the IDs build hands on too', () => {
+      assert.deepEqual(
+        scriptProblemsAfter(artifactScript, 'build', 'forms-artifact', (script) =>
+          replaced(script, '^[0-9]+$', '^[0-9]*$'),
+        ),
+        [
+          'job build: given the artifact ID "", the script of its step forms-artifact ends with success and the ' +
+            'output "id=\\n", not a failure and the output ""',
+        ],
+      )
+    })
+
+    describe('before a download', () => {
+      const ofAttest = '${{ needs.attest.outputs.artifact-id }}'
+      const guardProblemsAfter = (change: (script: string) => string) => {
+        const workflow = readWorkflow(text)
+        const steps = workflow.jobs.github!.steps
+        const guard = steps[steps.findIndex((step) => step.with['artifact-ids'] === ofAttest) - 1]!
+        guard.run = change(guard.run!)
+        return artifactScript.problems(workflow)
+      }
+      const ends = (id: string, ending: string, expected: string) =>
+        `job github: given the artifact ID ${id}, the script of the step before its download of ${ofAttest} ends ` +
+        `with ${ending}, not ${expected}`
+      const passed = 'success and the output ""'
+      const refused = 'a failure and the output ""'
+
+      it('refuses what is not one ID: a script that checks nothing lets them pass', () => {
+        assert.deepEqual(
+          guardProblemsAfter(() => 'true\n'),
+          [
+            ends('""', passed, refused),
+            ends('"12a"', passed, refused),
+            ends('"1,2"', passed, refused),
+            ends('"1\\n2"', passed, refused),
+          ],
+        )
+      })
+
+      it('lets one ID pass, and hands nothing on', () => {
+        assert.deepEqual(
+          guardProblemsAfter(() => 'exit 1\n'),
+          [ends('"1234567890"', refused, passed)],
+        )
+        assert.deepEqual(
+          guardProblemsAfter((script) => `${script}echo "id=$ARTIFACT_ID" >> "$GITHUB_OUTPUT"\n`),
+          [ends('"1234567890"', 'success and the output "id=1234567890\\n"', passed)],
+        )
+      })
     })
   })
 })
